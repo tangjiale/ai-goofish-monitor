@@ -36,18 +36,17 @@ def build_price_history_path(keyword: str) -> str:
 def parse_price_value(value: Any) -> Optional[float]:
     if value is None:
         return None
-    if isinstance(value, (int, float)):
-        return round(float(value), 2)
-
-    text = str(value).strip().replace("¥", "").replace(",", "")
-    if not text or text in {"价格异常", "暂无", "-", "N/A"}:
-        return None
-    if text.endswith("万"):
-        text = str(float(text[:-1]) * 10000)
     try:
-        return round(float(text), 2)
-    except (TypeError, ValueError):
+        if isinstance(value, (int, float)):
+            price = float(value)
+        else:
+            text = str(value).strip().replace("¥", "").replace(",", "")
+            if not text or text in {"价格异常", "暂无", "-", "N/A"}:
+                return None
+            price = float(text[:-1]) * 10000 if text.endswith("万") else float(text)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return round(price, 2) if math.isfinite(price) else None
 
 
 def _safe_iso_datetime(value: Optional[str]) -> str:
@@ -213,8 +212,8 @@ def _dedupe_latest(records: Iterable[dict], group_key: str) -> list[dict]:
 
 
 def _summarize_prices(records: Iterable[dict]) -> dict:
-    entries = [record for record in records if parse_price_value(record.get("price")) is not None]
-    prices = [float(record["price"]) for record in entries]
+    parsed_prices = [parse_price_value(record.get("price")) for record in records]
+    prices = [price for price in parsed_prices if price is not None]
     if not prices:
         return {
             "sample_count": 0,
@@ -286,7 +285,8 @@ def build_item_price_context(
 
     latest_item_snapshot = item_snapshots[-1]
     price_now = current_price if current_price is not None else parse_price_value(latest_item_snapshot.get("price"))
-    historical_prices = [float(record["price"]) for record in item_snapshots if parse_price_value(record.get("price")) is not None]
+    parsed_item_prices = [parse_price_value(record.get("price")) for record in item_snapshots]
+    historical_prices = [price for price in parsed_item_prices if price is not None]
     source_snapshots = market_snapshots if market_snapshots is not None else snapshots
     latest_run_id = str(source_snapshots[-1].get("run_id") or "") if source_snapshots else ""
     latest_market = _dedupe_latest(
