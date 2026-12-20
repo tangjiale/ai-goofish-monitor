@@ -1,9 +1,10 @@
 """
 结果文件管理路由
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel
 from urllib.parse import quote
@@ -15,13 +16,18 @@ from src.services.result_file_service import (
     validate_result_filename,
 )
 from src.services.result_storage_service import (
+    ProductFilters,
+    ResultStatus,
     build_result_ndjson,
     delete_result_file_records,
     list_result_filenames,
     load_all_result_records,
     load_result_blacklist_keywords,
     load_visible_result_item_ids,
+    query_result_favorites,
+    query_buyable_candidates,
     query_result_records,
+    set_result_favorite,
     result_file_exists,
     save_result_blacklist_keywords,
     update_item_status,
@@ -31,6 +37,16 @@ from src.services.result_storage_service import (
 router = APIRouter(prefix="/api/results", tags=["results"])
 
 DEFAULT_EXPORT_FILENAME = "export.csv"
+
+
+def read_product_filters(
+    q: str = Query("", max_length=120),
+    min_price: float | None = Query(None, ge=0, le=100_000_000),
+    max_price: float | None = Query(None, ge=0, le=100_000_000),
+) -> ProductFilters:
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(status_code=400, detail="最低价不能大于最高价")
+    return ProductFilters(q, min_price, max_price)
 
 
 def _build_download_headers(export_name: str) -> dict[str, str]:
@@ -79,6 +95,64 @@ async def delete_result_file(filename: str):
     return {"message": f"文件 {filename} 已成功删除"}
 
 
+@router.get("/candidates")
+async def get_buyable_candidates(
+    q: str = Query("", max_length=120),
+    page: int = Query(1, ge=1),
+    limit: int = Query(24, ge=1, le=100),
+):
+    total, items = await query_buyable_candidates(page=page, limit=limit, query=q)
+    return {"total_items": total, "page": page, "limit": limit, "items": items}
+
+
+@router.get("/favorites")
+def get_favorites(
+    keyword: str = Query("", max_length=120),
+    filename: str | None = Query(None, max_length=255),
+    result_status: ResultStatus = Query(ResultStatus.ALL),
+    sort: Literal["recent", "price_asc", "price_desc"] = Query("recent"),
+    page: int = Query(1, ge=1),
+    limit: int = Query(24, ge=1, le=100),
+):
+    total, items, options = query_result_favorites(
+        keyword=keyword, filename=filename, result_status=result_status, sort=sort, page=page, limit=limit,
+    )
+    by_source: dict[str, list[dict]] = {}
+    for item in items:
+        by_source.setdefault(item["_favorite_source"], []).append(item)
+    enriched = {
+        str(item["商品信息"]["商品ID"]): item
+        for source, records in by_source.items()
+        for item in enrich_records_with_price_insight(records, source)
+    }
+    return {
+        "total_items": total,
+        "items": [enriched[str(item["商品信息"]["商品ID"])] for item in items],
+        "file_options": options,
+    }
+
+
+class AddFavoriteRequest(BaseModel):
+    filename: str
+
+
+@router.put("/favorites/{item_id}")
+def put_favorite(item_id: str, body: AddFavoriteRequest):
+    try:
+        validate_result_filename(body.filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not set_result_favorite(item_id, body.filename, True):
+        raise HTTPException(status_code=404, detail="商品未找到")
+    return {"favorited": True}
+
+
+@router.delete("/favorites/{item_id}")
+def delete_favorite(item_id: str):
+    set_result_favorite(item_id, "", False)
+    return {"favorited": False}
+
+
 @router.get("/{filename}")
 async def get_result_file_content(
     filename: str,
@@ -88,8 +162,10 @@ async def get_result_file_content(
     ai_recommended_only: bool = Query(False),
     keyword_recommended_only: bool = Query(False),
     include_hidden: bool = Query(False),
+    result_status: ResultStatus = Query(ResultStatus.ALL),
     sort_by: str = Query("crawl_time"),
     sort_order: str = Query("desc"),
+    product_filters: ProductFilters = Depends(read_product_filters),
 ):
     """读取指定的 .jsonl 文件内容，支持分页、筛选和排序"""
     if ai_recommended_only and keyword_recommended_only:
@@ -109,6 +185,8 @@ async def get_result_file_content(
             page=page,
             limit=limit,
             include_hidden=include_hidden,
+            result_status=result_status,
+            product_filters=product_filters,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -144,8 +222,10 @@ async def export_result_file_content(
     ai_recommended_only: bool = Query(False),
     keyword_recommended_only: bool = Query(False),
     include_hidden: bool = Query(False),
+    result_status: ResultStatus = Query(ResultStatus.ALL),
     sort_by: str = Query("crawl_time"),
     sort_order: str = Query("desc"),
+    product_filters: ProductFilters = Depends(read_product_filters),
 ):
     if ai_recommended_only and keyword_recommended_only:
         raise HTTPException(status_code=400, detail="AI推荐筛选与关键词推荐筛选不能同时开启。")
@@ -161,6 +241,8 @@ async def export_result_file_content(
             sort_by=sort_by,
             sort_order=sort_order,
             include_hidden=include_hidden,
+            result_status=result_status,
+            product_filters=product_filters,
         )
         csv_text = build_results_csv(
             enrich_records_with_price_insight(results, filename)

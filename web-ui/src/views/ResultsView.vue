@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { ChevronDown } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
+import { useFavoriteAction } from '@/composables/useFavoriteAction'
 import { useResults } from '@/composables/useResults'
 import ResultsFilterBar from '@/components/results/ResultsFilterBar.vue'
 import ResultsGrid from '@/components/results/ResultsGrid.vue'
@@ -24,6 +26,11 @@ const {
   selectedFile,
   results,
   insights,
+  totalItems,
+  page,
+  pageCount,
+  productFilters,
+  fetchResults,
   filters,
   isLoading,
   error,
@@ -37,6 +44,29 @@ const {
   fileOptions,
   isFileOptionsReady,
 } = useResults()
+
+const { pendingFavorites, toggleFavorite } = useFavoriteAction()
+async function handleFavorite(item: (typeof results.value)[number]) {
+  const filename = selectedFile.value
+  if (!filename) return
+  const saved = await toggleFavorite(item, filename)
+  if (saved === undefined) return
+  const id = String(item.商品信息.商品ID)
+  results.value.forEach((entry) => {
+    if (String(entry.商品信息.商品ID) === id) entry._favorited = saved
+  })
+}
+
+const resultList = ref<HTMLElement | null>(null)
+const showInsights = ref(false)
+
+async function goToPage(target: number) {
+  if (isLoading.value || target < 1 || target > pageCount.value) return
+  page.value = target
+  await fetchResults()
+  await nextTick()
+  resultList.value?.scrollIntoView({ block: 'start' })
+}
 
 const isDeleteDialogOpen = ref(false)
 const isBlacklistDialogOpen = ref(false)
@@ -129,7 +159,7 @@ async function handleSaveBlacklistRules() {
 
 <template>
   <div>
-    <h1 class="text-2xl font-bold text-gray-800 mb-6">
+    <h1 class="mb-3 text-xl font-bold text-gray-800 md:mb-6 md:text-2xl">
       {{ t('results.title') }}
     </h1>
 
@@ -146,18 +176,46 @@ async function handleSaveBlacklistRules() {
       v-model:aiRecommendedOnly="filters.ai_recommended_only"
       v-model:keywordRecommendedOnly="filters.keyword_recommended_only"
       v-model:includeHidden="filters.include_hidden"
+      v-model:resultStatus="filters.result_status"
       v-model:sortBy="filters.sort_by"
       v-model:sortOrder="filters.sort_order"
       :is-loading="isLoading"
+      @search="(value) => Object.assign(productFilters, { q: value.q, min_price: value.min_price, max_price: value.max_price })"
       @refresh="refreshResults"
       @manage-blacklist="openBlacklistDialog"
       @export="handleExportResults"
       @delete="openDeleteDialog"
     />
 
-    <ResultsInsightsPanel :insights="insights" :selected-task-label="selectedTaskLabel" />
+    <Button
+      v-if="insights" variant="outline" class="mb-3 h-10 gap-1.5 md:hidden"
+      :aria-expanded="showInsights" aria-controls="market-insights" @click="showInsights = !showInsights"
+    >
+      {{ t('mobileNav.insights') }}
+      <ChevronDown class="h-4 w-4" :class="{ 'rotate-180': showInsights }" aria-hidden="true" />
+    </Button>
+    <div id="market-insights" :class="{ 'hidden md:block': !showInsights }">
+      <ResultsInsightsPanel :insights="insights" :selected-task-label="selectedTaskLabel" />
+    </div>
 
-    <ResultsGrid :results="results" :is-loading="isLoading" @toggle-block="toggleItemBlock" />
+    <section ref="resultList" class="scroll-mt-20" :aria-label="t('results.title')">
+      <p v-if="!isLoading && selectedFile" role="status" class="mb-3 text-sm text-slate-600">
+        {{ t('favorites.count', { count: totalItems }) }}
+      </p>
+      <ResultsGrid
+        :results="results"
+        :is-loading="isLoading"
+        :pending-favorites="pendingFavorites"
+        show-favorite
+        @toggle-block="toggleItemBlock"
+        @toggle-favorite="handleFavorite"
+      />
+      <nav v-if="pageCount > 1" :aria-label="t('mobileNav.pagination')" class="mt-5 flex flex-wrap items-center justify-center gap-3">
+        <Button variant="outline" :disabled="page <= 1 || isLoading" @click="goToPage(page - 1)">{{ t('favorites.previous') }}</Button>
+        <span class="text-sm text-slate-600">{{ t('favorites.page', { page, pages: pageCount }) }}</span>
+        <Button variant="outline" :disabled="page >= pageCount || isLoading" @click="goToPage(page + 1)">{{ t('favorites.next') }}</Button>
+      </nav>
+    </section>
 
     <Dialog v-model:open="isDeleteDialogOpen">
       <DialogContent class="sm:max-w-[420px]">

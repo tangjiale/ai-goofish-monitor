@@ -2,6 +2,8 @@ const enUSExtra = {
   tasks: {
     title: 'Tasks',
     toasts: {
+      duplicated: 'Duplicated {task}. The copy is disabled.',
+      duplicateFailed: 'Could not duplicate the task.',
       created: 'Task created successfully.',
       createFailed: 'Failed to create task.',
       deleted: 'Task deleted.',
@@ -123,6 +125,7 @@ const enUSExtra = {
       current: 'Current: {path}',
     },
     table: {
+      duplicate: 'Duplicate task',
       headers: { status: 'Status', details: 'Task Details', crawl: 'Crawl Rules', mode: 'AI / Keyword', schedule: 'Schedule', actions: 'Actions' },
       syncing: 'Syncing data...',
       empty: 'No monitoring tasks yet',

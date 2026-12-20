@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge'
 import { 
   Play, 
   Square, 
+  Copy,
   Pencil, 
   Trash2, 
   User, 
@@ -33,6 +34,7 @@ interface Props {
   tasks: Task[]
   isLoading: boolean
   stoppingIds?: Set<number>
+  copyingIds?: Set<number>
 }
 
 const props = defineProps<Props>()
@@ -85,6 +87,7 @@ const resolveNextRunLabel = (task: Task) => {
 }
 
 const emit = defineEmits<{
+  (e: 'duplicate-task', taskId: number): void
   (e: 'delete-task', taskId: number): void
   (e: 'run-task', taskId: number): void
   (e: 'stop-task', taskId: number): void
@@ -242,6 +245,7 @@ const emit = defineEmits<{
               size="sm"
               class="flex-1 min-w-[120px]"
               :class="task.enabled ? '' : 'pointer-events-none opacity-50'"
+              :disabled="!task.enabled"
               :aria-label="`${t('tasks.table.start')} ${task.task_name}`"
               @click="emit('run-task', task.id)"
             >
@@ -269,6 +273,17 @@ const emit = defineEmits<{
               @click="emit('edit-task', task)"
             >
               <Pencil class="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="outline"
+              class="size-10"
+              :disabled="copyingIds?.has(task.id)"
+              :aria-label="`${t('tasks.table.duplicate')} ${task.task_name}`"
+              :title="t('tasks.table.duplicate')"
+              @click="emit('duplicate-task', task.id)"
+            >
+              <Copy class="h-4 w-4" />
             </Button>
             <Button
               size="icon"
@@ -469,6 +484,7 @@ const emit = defineEmits<{
                     variant="default"
                     class="h-8 px-3 rounded-lg shadow-sm transition-all active:scale-95 text-white border-none"
                     :class="task.enabled ? 'bg-primary hover:bg-primary/90' : 'bg-slate-200 text-slate-400 pointer-events-none opacity-50'"
+                    :disabled="!task.enabled"
                     :aria-label="`${t('tasks.table.start')} ${task.task_name}`"
                     @click="emit('run-task', task.id)"
                   >
@@ -499,6 +515,17 @@ const emit = defineEmits<{
                     @click="emit('edit-task', task)"
                   >
                     <Pencil class="w-3.5 h-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    class="w-8 h-8 rounded-full text-slate-400 hover:text-primary hover:bg-primary/5 transition-colors"
+                    :disabled="copyingIds?.has(task.id)"
+                    :aria-label="`${t('tasks.table.duplicate')} ${task.task_name}`"
+                    :title="t('tasks.table.duplicate')"
+                    @click="emit('duplicate-task', task.id)"
+                  >
+                    <Copy class="w-3.5 h-3.5" />
                   </Button>
                   <Button 
                     size="icon" 

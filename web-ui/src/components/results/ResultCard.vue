@@ -10,36 +10,66 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import Badge from '@/components/ui/badge/Badge.vue'
-import { ExternalLink, TrendingUp, TrendingDown, Info, User, Clock, CheckCircle2, XCircle, AlertCircle, EyeOff, Eye } from 'lucide-vue-next'
+import { ExternalLink, TrendingUp, TrendingDown, Info, User, Clock, CheckCircle2, XCircle, AlertCircle, EyeOff, Eye, Star } from 'lucide-vue-next'
+import HardConditions from './HardConditions.vue'
 import { formatDateTime } from '@/i18n'
 
 interface Props {
   item: ResultItem
+  showBlock?: boolean
+  showFavorite?: boolean
+  favoritePending?: boolean
 }
 
 const props = defineProps<Props>()
 const emit = defineEmits<{
   (e: 'toggle-block', item: ResultItem): void
+  (e: 'toggle-favorite', item: ResultItem): void
 }>()
 const { t } = useI18n()
 
 const info = props.item.商品信息
 const seller = props.item.卖家信息
-const ai = props.item.ai_analysis
+const ai = computed(() => props.item.ai_analysis)
 const priceInsight = props.item.price_insight
 
-const isRecommended = ai?.is_recommended === true
+const resultStatus = computed(() => props.item._result_status ?? 'pending')
+const analysisFailed = computed(() => resultStatus.value === 'failed')
+const hasPurchaseVerdict = computed(() => ['recommended', 'not_recommended'].includes(resultStatus.value))
+const hasAiVerdict = computed(() => hasPurchaseVerdict.value && ai.value?.analysis_source !== 'keyword')
+const hasHardBlocker = computed(() => ai.value?.hard_checks?.some((check) => check.status === 'unmet') === true)
+const hasPendingChecks = computed(() => ai.value?.hard_checks?.some((check) => check.status === 'unknown') === true)
+const failureMessage = computed(() => {
+  // Pre-upgrade rows only contain a raw technical string; keep them readable too.
+  const raw = [ai.value?.error, ai.value?.reason].filter(Boolean).join(' ').toLowerCase()
+  const code = ai.value?.error_code ?? (
+    /unterminated string|输出达到 token 上限|推理块未结束/.test(raw) ? 'incomplete'
+      : /缺少必需字段|字段类型不正确|expecting property name|expecting value|invalid json/.test(raw) ? 'format'
+        : /timed out|timeout/.test(raw) ? 'timeout'
+          : /返回空|returned none/.test(raw) ? 'empty' : 'unavailable'
+  )
+  const labels: Record<string, string> = {
+    incomplete: 'incomplete', format: 'format', empty: 'empty',
+    timeout: 'timeout', missing_prompt: 'missingPrompt',
+  }
+  return t(`results.card.failure.${labels[code] ?? 'unavailable'}`)
+})
+const isRecommended = computed(() => resultStatus.value === 'recommended')
 const recommendationStatus = computed(() => {
-  if (ai?.is_recommended === true) return { label: t('results.card.strongRecommend'), color: 'bg-emerald-500', icon: CheckCircle2, text: 'text-emerald-600', bg: 'bg-emerald-50' }
-  if (ai?.is_recommended === false) return { label: t('results.card.notRecommended'), color: 'bg-rose-500', icon: XCircle, text: 'text-rose-600', bg: 'bg-rose-50' }
-  return { label: t('results.card.pending'), color: 'bg-amber-500', icon: AlertCircle, text: 'text-amber-600', bg: 'bg-amber-50' }
+  if (analysisFailed.value) return { label: t('results.card.analysisFailed'), color: 'bg-amber-500', icon: AlertCircle, text: 'text-amber-600', bg: 'bg-amber-50' }
+  if (hasAiVerdict.value && hasHardBlocker.value) return { label: t('hardChecks.hasBlocker'), color: 'bg-rose-500', icon: XCircle, text: 'text-rose-700', bg: 'bg-rose-50' }
+  if (isRecommended.value && hasAiVerdict.value && hasPendingChecks.value) return { label: t('hardChecks.needsReview'), color: 'bg-amber-500', icon: AlertCircle, text: 'text-amber-700', bg: 'bg-amber-50' }
+  if (isRecommended.value) return { label: t('results.card.strongRecommend'), color: 'bg-emerald-500', icon: CheckCircle2, text: 'text-emerald-600', bg: 'bg-emerald-50' }
+  if (resultStatus.value === 'not_recommended') return { label: t('results.card.notRecommended'), color: 'bg-rose-500', icon: XCircle, text: 'text-rose-600', bg: 'bg-rose-50' }
+  if (resultStatus.value === 'skipped') return { label: t('results.filters.statusOptions.skipped'), color: 'bg-slate-400', icon: Info, text: 'text-slate-600', bg: 'bg-slate-50' }
+  return { label: t('results.filters.statusOptions.pending'), color: 'bg-amber-500', icon: AlertCircle, text: 'text-amber-600', bg: 'bg-amber-50' }
 })
 
 const imageUrl = info.商品图片列表?.[0] || info.商品主图链接 || ''
 const crawlTime = props.item.爬取时间
   ? formatDateTime(props.item.爬取时间, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
   : t('common.unknown')
-const matchScore = ai?.value_score ?? 0
+const matchScore = computed(() => typeof ai.value?.value_score === 'number' && Number.isFinite(ai.value.value_score) ? Math.min(100, Math.max(0, ai.value.value_score)) : null)
 const isHidden = computed(() => props.item._effective_hidden === true || props.item._status === 'hidden')
 const isRuleHidden = computed(() => props.item._hidden_reason === 'rule')
 const canToggleBlock = computed(() => props.item._hidden_reason !== 'rule' && props.item._hidden_reason !== 'expired')
@@ -70,16 +100,16 @@ const expanded = ref(false)
       </div>
       <!-- Overlays -->
       <div class="absolute top-3 left-3 flex gap-2">
-        <Badge v-if="isRecommended && !isHidden" variant="default" class="bg-emerald-500/90 backdrop-blur-md border-none shadow-sm">
+        <Badge v-if="isRecommended && !isHidden && !hasHardBlocker && !hasPendingChecks" variant="default" class="bg-emerald-500/90 backdrop-blur-md border-none shadow-sm">
           {{ t('results.card.curated') }}
         </Badge>
         <Badge v-if="isRuleHidden" variant="secondary" class="bg-slate-900/75 text-white border-none backdrop-blur-md shadow-sm">
           {{ t('results.card.blacklisted') }}
         </Badge>
       </div>
-      <div class="absolute top-3 right-3 flex gap-1.5">
+      <div class="absolute top-3 right-3 flex items-center gap-1.5">
         <button
-          v-if="canToggleBlock"
+          v-if="showBlock && canToggleBlock"
           type="button"
           @click="emit('toggle-block', props.item)"
           :aria-label="isHidden ? t('results.card.unblock') : t('results.card.block')"
@@ -97,6 +127,18 @@ const expanded = ref(false)
          >
             <ExternalLink class="w-4 h-4" />
          </a>
+        <button
+          v-if="showFavorite && info.商品ID"
+          type="button"
+          :disabled="favoritePending"
+          :aria-pressed="item._favorited === true"
+          :aria-label="item._favorited ? t('favorites.remove') : t('favorites.add')"
+          :title="item._favorited ? t('favorites.remove') : t('favorites.add')"
+          class="flex h-11 w-11 shrink-0 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-white/60 bg-white/95 text-slate-600 shadow-sm transition-colors hover:bg-amber-50 hover:text-amber-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60"
+          @click="emit('toggle-favorite', item)"
+        >
+          <Star class="h-[18px] w-[18px]" :class="{ 'fill-amber-400 text-amber-700': item._favorited }" />
+        </button>
       </div>
     </div>
 
@@ -115,6 +157,8 @@ const expanded = ref(false)
     </CardHeader>
 
     <CardContent class="p-4 pt-2 flex-grow">
+      <HardConditions v-if="hasAiVerdict" :checks="ai?.hard_checks" class="mb-3" />
+
       <!-- AI Insight Section -->
       <div class="rounded-xl p-3 border border-slate-100" :class="recommendationStatus.bg">
         <div class="flex items-center justify-between mb-2">
@@ -122,13 +166,13 @@ const expanded = ref(false)
             <component :is="recommendationStatus.icon" class="w-4 h-4" :class="recommendationStatus.text" />
             <span class="text-sm font-bold" :class="recommendationStatus.text">{{ recommendationStatus.label }}</span>
           </div>
-          <div class="flex items-center gap-1">
-             <span class="text-[10px] font-medium uppercase tracking-wider text-slate-400">AI Match</span>
-             <span class="text-sm font-black" :class="recommendationStatus.text">{{ matchScore }}%</span>
+          <div v-if="hasAiVerdict && matchScore !== null" class="flex items-center gap-1">
+             <span class="text-[10px] font-medium uppercase tracking-wider text-slate-400">{{ t('hardChecks.aiScore') }}</span>
+             <span class="text-sm font-black" :class="recommendationStatus.text">{{ matchScore }}/100</span>
           </div>
         </div>
         
-        <div class="w-full h-1.5 bg-white/50 rounded-full overflow-hidden mb-3">
+        <div v-if="hasAiVerdict && matchScore !== null" class="w-full h-1.5 bg-white/50 rounded-full overflow-hidden mb-3">
           <div 
             class="h-full transition-all duration-1000 ease-out rounded-full" 
             :class="recommendationStatus.color"
@@ -137,12 +181,12 @@ const expanded = ref(false)
         </div>
 
         <p class="text-xs leading-relaxed text-slate-600" :class="{ 'line-clamp-2': !expanded }">
-           {{ ai?.reason || t('results.card.analyzing') }}
+           {{ analysisFailed ? failureMessage : ai?.reason || t('results.filters.statusOptions.pending') }}
         </p>
         
         <button
           type="button"
-          v-if="ai?.reason && ai.reason.length > 50"
+          v-if="!analysisFailed && ai?.reason && ai.reason.length > 50"
           @click="expanded = !expanded" 
           class="mt-1 text-[10px] font-bold uppercase text-primary/70 hover:text-primary transition-colors flex items-center gap-1"
         >

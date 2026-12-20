@@ -34,7 +34,19 @@ export interface SellerInfo {
   "卖家收到的评价列表"?: any[]; // Define more strictly if needed
 }
 
+export type HardConditionStatus = 'met' | 'unmet' | 'unknown'
+
+export interface HardConditionCheck {
+  condition: string
+  status: HardConditionStatus
+  source: 'title' | 'description' | 'price' | 'image' | 'none'
+  evidence?: string
+  note?: string
+  image_index?: number
+}
+
 export interface AiAnalysis {
+  hard_checks?: HardConditionCheck[];
   is_recommended: boolean;
   reason: string;
   analysis_source?: 'ai' | 'keyword';
@@ -46,6 +58,7 @@ export interface AiAnalysis {
   criteria_analysis?: Record<string, any>;
   matched_keywords?: string[];
   error?: string;
+  error_code?: string;
 }
 
 export interface PriceInsight {
@@ -93,7 +106,15 @@ export interface ResultInsights {
   latest_snapshot_at?: string | null;
 }
 
+export type ResultStatus = 'recommended' | 'not_recommended' | 'failed' | 'pending' | 'skipped'
+export type ResultStatusFilter = 'all' | ResultStatus
+
 export interface ResultItem {
+  _result_status?: ResultStatus;
+  _favorited?: boolean;
+  _favorite_source?: string;
+  _favorited_at?: string;
+
   "爬取时间": string;
   "搜索关键字": string;
   "任务名称": string;

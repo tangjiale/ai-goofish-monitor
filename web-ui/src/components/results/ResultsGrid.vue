@@ -6,13 +6,17 @@ import ResultCard from './ResultCard.vue'
 interface Props {
   results: ResultItem[]
   isLoading: boolean
+  showFavorite?: boolean
+  showBlock?: boolean
+  pendingFavorites?: Set<string>
 }
 
-defineProps<Props>()
+withDefaults(defineProps<Props>(), { showBlock: true })
 const { t } = useI18n()
 
 const emit = defineEmits<{
   (e: 'toggle-block', item: ResultItem): void
+  (e: 'toggle-favorite', item: ResultItem): void
 }>()
 const skeletonItems = Array.from({ length: 8 }, (_, index) => index)
 </script>
@@ -43,10 +47,19 @@ const skeletonItems = Array.from({ length: 8 }, (_, index) => index)
       </div>
     </div>
     <div v-else-if="results.length === 0" class="app-surface text-center py-12 text-gray-500">
-      {{ t('results.grid.empty') }}
+      <slot name="empty">{{ t('results.grid.empty') }}</slot>
     </div>
     <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-      <ResultCard v-for="item in results" :key="item.商品信息.商品ID" :item="item" @toggle-block="emit('toggle-block', $event)" />
+      <ResultCard
+        v-for="item in results"
+        :key="item.商品信息.商品ID"
+        :item="item"
+        :show-block="showBlock"
+        :show-favorite="showFavorite"
+        :favorite-pending="pendingFavorites?.has(String(item.商品信息.商品ID))"
+        @toggle-block="emit('toggle-block', $event)"
+        @toggle-favorite="emit('toggle-favorite', $event)"
+      />
     </div>
   </div>
 </template>

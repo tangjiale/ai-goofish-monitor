@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional
 
 from src.keyword_rule_engine import build_search_text, evaluate_keyword_rules
+from src.services.ai_response_parser import analysis_error_code
 
 
 SellerLoader = Callable[[str], Awaitable[dict]]
@@ -30,6 +31,7 @@ class ItemAnalysisJob:
     seller_id: Optional[str]
     zhima_credit_text: Optional[str]
     registration_duration_text: str
+    purchase_requirements: str = ""
 
 
 class ItemAnalysisDispatcher:
@@ -106,18 +108,19 @@ class ItemAnalysisDispatcher:
             "analysis_source": "ai",
             "is_recommended": True,
             "reason": "商品已跳过AI分析，直接通知",
+            "analysis_skipped": True,
             "keyword_hit_count": 0,
         }
 
-    def _build_ai_error_result(self, reason: str, *, error: str = "") -> dict:
+    def _build_ai_error_result(self, reason: str, *, code: str) -> dict:
         payload = {
             "analysis_source": "ai",
             "is_recommended": False,
             "reason": reason,
             "keyword_hit_count": 0,
         }
-        if error:
-            payload["error"] = error
+        payload["error"] = code
+        payload["error_code"] = code
         return payload
 
     async def _run_ai_analysis(self, job: ItemAnalysisJob, record: dict) -> dict:
@@ -125,20 +128,23 @@ class ItemAnalysisDispatcher:
         try:
             image_paths = await self._download_images(job, record)
             if not job.prompt_text:
-                return self._build_ai_error_result("任务未配置AI prompt，跳过分析。")
-            ai_result = await self._ai_analyzer(record, image_paths, job.prompt_text)
+                return self._build_ai_error_result("任务未设置分析规则。", code="missing_prompt")
+            ai_input = dict(record)
+            if job.purchase_requirements.strip():
+                ai_input["任务购买需求"] = job.purchase_requirements.strip()
+            ai_result = await self._ai_analyzer(ai_input, image_paths, job.prompt_text)
             if not ai_result:
                 return self._build_ai_error_result(
-                    "AI analysis returned None after retries.",
-                    error="AI analysis returned None after retries.",
+                    "模型没有返回分析结果。",
+                    code="empty",
                 )
             ai_result.setdefault("analysis_source", "ai")
             ai_result.setdefault("keyword_hit_count", 0)
             return ai_result
         except Exception as exc:
             return self._build_ai_error_result(
-                f"AI分析异常: {exc}",
-                error=str(exc),
+                "未能完成 AI 分析。",
+                code=analysis_error_code(exc),
             )
         finally:
             self._cleanup_images(image_paths)

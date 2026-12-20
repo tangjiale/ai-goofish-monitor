@@ -25,3 +25,9 @@ price_history/
 tools/
 dist-release/
 .runtime/
+
+.env.*
+state/
+config.json
+.startup-backup*/
+.local-backup*/

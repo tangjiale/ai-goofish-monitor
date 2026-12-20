@@ -83,6 +83,7 @@ class SqliteTaskRepository(TaskRepository):
         with sqlite_connection(self.db_path) as conn:
             task_id = task.id
             if task_id is None:
+                conn.execute("BEGIN IMMEDIATE")
                 task_id = self._next_task_id(conn)
             payload = self._task_values(task.model_copy(update={"id": task_id}))
             conn.execute(

@@ -33,10 +33,14 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 COPY --from=builder ${VIRTUAL_ENV} ${VIRTUAL_ENV}
 
-RUN apt-get update \
+ARG DEBIAN_MIRROR=https://deb.debian.org
+RUN sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR%/}|g" /etc/apt/sources.list.d/debian.sources \
+    && printf 'Acquire::Retries "3";\nAcquire::http::Timeout "25";\nAcquire::https::Timeout "25";\n' > /etc/apt/apt.conf.d/90-download-retries \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         tzdata \
         tini \
+        libatomic1 \
         libzbar0 \
     && playwright install --with-deps --no-shell chromium \
     && apt-get clean \

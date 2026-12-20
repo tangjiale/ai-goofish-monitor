@@ -1,11 +1,18 @@
 <script setup lang="ts">
+import { Layers, ListTodo, Menu, Star } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import TheHeader from '@/components/layout/TheHeader.vue'
 import TheSidebar from '@/components/layout/TheSidebar.vue'
 import { useMobileNav } from '@/composables/useMobileNav'
 
-const { isMobileNavOpen, closeMobileNav } = useMobileNav()
+const { isMobileNavOpen, closeMobileNav, openMobileNav } = useMobileNav()
 const { t } = useI18n()
+const mobileLinks = [
+  { to: '/results', label: 'mobileNav.find', icon: Layers },
+  { to: '/candidates', label: '可买候选', icon: Layers },
+  { to: '/favorites', label: 'sidebar.favorites', icon: Star },
+  { to: '/tasks', label: 'mobileNav.tasks', icon: ListTodo },
+]
 </script>
 
 <template>
@@ -35,7 +42,7 @@ const { t } = useI18n()
           :aria-label="t('common.close')"
           @click="closeMobileNav"
         />
-        <aside class="relative h-full w-72 border-r border-slate-200/60 bg-white/90 p-4 shadow-2xl backdrop-blur-xl">
+        <aside class="relative h-full w-72 max-w-[85vw] overflow-y-auto border-r border-slate-200/60 bg-white/90 p-4 shadow-2xl backdrop-blur-xl">
           <TheSidebar class="pt-16" @navigate="closeMobileNav" />
         </aside>
       </div>
@@ -48,7 +55,7 @@ const { t } = useI18n()
       </aside>
 
       <!-- Main Content Area -->
-      <main id="main-content" tabindex="-1" class="flex-grow overflow-x-hidden p-4 focus:outline-none md:p-8">
+      <main id="main-content" tabindex="-1" class="min-w-0 flex-grow overflow-x-hidden p-4 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] focus:outline-none md:p-8">
         <div class="max-w-7xl mx-auto animate-fade-in">
           <RouterView v-slot="{ Component }">
             <transition name="page" mode="out-in">
@@ -58,6 +65,26 @@ const { t } = useI18n()
         </div>
       </main>
     </div>
+    <nav
+      class="fixed inset-x-0 bottom-0 z-[60] grid grid-cols-4 border-t border-slate-200 bg-white/95 px-2 pt-1 pb-[calc(.25rem+env(safe-area-inset-bottom,0px))] backdrop-blur-md md:hidden"
+      :aria-label="t('mobileNav.label')"
+    >
+      <RouterLink
+        v-for="item in mobileLinks" :key="item.to" :to="item.to"
+        class="flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        active-class="bg-primary/10 !text-blue-700"
+      >
+        <component :is="item.icon" class="h-5 w-5" aria-hidden="true" />
+        {{ t(item.label) }}
+      </RouterLink>
+      <button
+        type="button" class="flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        :aria-expanded="isMobileNavOpen" @click="openMobileNav"
+      >
+        <Menu class="h-5 w-5" aria-hidden="true" />
+        {{ t('mobileNav.more') }}
+      </button>
+    </nav>
   </div>
 </template>
 

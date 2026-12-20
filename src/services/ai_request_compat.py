@@ -35,6 +35,12 @@ UNSUPPORTED_TEMPERATURE_MARKERS = (
 )
 
 
+def preferred_ai_api_mode(model: str | None) -> str:
+    """Astra 优先走 Responses；其他模型保留原有兼容顺序。"""
+    name = (model or "").lower().rsplit("/", 1)[-1]
+    return RESPONSES_API_MODE if name.startswith("gpt-6") and "-astra" in name else CHAT_COMPLETIONS_API_MODE
+
+
 def build_responses_input(messages: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """将 Chat Completions 风格的消息转换为 Responses API 输入。"""
     input_items: List[Dict[str, Any]] = []

@@ -201,6 +201,7 @@ class AIClient:
         temperature: float = 0.1,
         max_output_tokens: int = 4000,
         enable_json_output: Optional[bool] = None,
+        allow_reasoning: bool = True,
     ) -> str:
         """调用 AI API"""
         api_mode = CHAT_COMPLETIONS_API_MODE
@@ -210,6 +211,10 @@ class AIClient:
             else enable_json_output
         )
         use_temperature = True
+        use_glm_low_reasoning = (
+            (self.settings.model_name or "").lower().rsplit("/", 1)[-1]
+            in {"glm-5.3-flash", "glm-5.3-flashx"}
+        )
         max_attempts = 4
 
         for attempt in range(max_attempts):
@@ -227,13 +232,16 @@ class AIClient:
             if self.settings.enable_thinking:
                 request_params["extra_body"] = {"enable_thinking": False}
 
+            if use_glm_low_reasoning and api_mode == CHAT_COMPLETIONS_API_MODE:
+                request_params["reasoning_effort"] = "low"
+
             try:
                 response = await create_ai_response_async(
                     self.client,
                     api_mode,
                     request_params,
                 )
-                return extract_ai_response_content(response)
+                return extract_ai_response_content(response, allow_reasoning=allow_reasoning)
             except EmptyAIResponseError as exc:
                 if attempt < max_attempts - 1:
                     print(
@@ -243,6 +251,15 @@ class AIClient:
                 raise exc
             except Exception as exc:
                 changed = False
+                if (
+                    use_glm_low_reasoning
+                    and api_mode == CHAT_COMPLETIONS_API_MODE
+                    and getattr(exc, "status_code", None) in (400, 422)
+                    and "reasoning_effort" in str(exc).lower()
+                ):
+                    use_glm_low_reasoning = False
+                    changed = True
+                    print("当前渠道不支持 reasoning_effort，移除该参数后重试")
                 if (
                     api_mode == CHAT_COMPLETIONS_API_MODE
                     and is_chat_completions_api_unsupported_error(exc)

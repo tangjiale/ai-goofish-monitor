@@ -2,6 +2,7 @@
 AI 响应解析工具
 """
 import json
+import re
 from typing import Any
 
 
@@ -9,7 +10,34 @@ class EmptyAIResponseError(ValueError):
     """AI 返回了空内容。"""
 
 
-def extract_ai_response_content(response: Any) -> str:
+class TruncatedAIResponseError(ValueError):
+    """AI 的回答达到输出上限。"""
+
+
+class InvalidAnalysisFormatError(ValueError):
+    """AI returned JSON that does not match the product-analysis contract."""
+
+
+def analysis_error_code(error: Exception) -> str:
+    """Stable, non-sensitive code for an analysis failure."""
+    if isinstance(error, TruncatedAIResponseError):
+        return "incomplete"
+    if isinstance(error, json.JSONDecodeError):
+        return "incomplete" if error.msg.lower().startswith("unterminated string") else "format"
+    if isinstance(error, InvalidAnalysisFormatError):
+        return "format"
+    if isinstance(error, EmptyAIResponseError):
+        return "empty"
+    if isinstance(error, TimeoutError) or type(error).__name__ in {"APITimeoutError", "ReadTimeout"}:
+        return "timeout"
+    return "unavailable"
+
+
+_THINK_BLOCK = re.compile(r"<(?:think|thinking)>.*?</(?:think|thinking)>", re.I | re.S)
+_THINK_START = re.compile(r"<(?:think|thinking)>", re.I)
+
+
+def extract_ai_response_content(response: Any, *, allow_reasoning: bool = True) -> str:
     """从不同形态的 AI 响应中提取文本内容。"""
     if response is None:
         raise EmptyAIResponseError("AI响应对象为空。")
@@ -21,12 +49,20 @@ def extract_ai_response_content(response: Any) -> str:
     if isinstance(response, str):
         return _normalize_text_content(response)
 
+    if getattr(response, "status", None) == "incomplete":
+        reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
+        if reason == "max_output_tokens":
+            raise TruncatedAIResponseError("AI 输出达到 token 上限，结果不完整。")
+        raise EmptyAIResponseError("AI 未完成回答。")
+
     output_text = getattr(response, "output_text", None)
     if isinstance(output_text, str):
         return _normalize_text_content(output_text)
 
     choices = getattr(response, "choices", None)
     if choices:
+        if getattr(choices[0], "finish_reason", None) == "length":
+            raise TruncatedAIResponseError("AI 输出达到 token 上限，结果不完整。")
         message = getattr(choices[0], "message", None)
         if message is None:
             raise EmptyAIResponseError("AI响应缺少 message。")
@@ -37,7 +73,7 @@ def extract_ai_response_content(response: Any) -> str:
             return _normalize_text_content(_coerce_content_parts(content))
         except EmptyAIResponseError:
             reasoning_content = getattr(message, "reasoning_content", None)
-            if reasoning_content:
+            if allow_reasoning and reasoning_content:
                 return _normalize_text_content(_coerce_content_parts(reasoning_content))
             raise
 
@@ -46,11 +82,18 @@ def extract_ai_response_content(response: Any) -> str:
 
 def parse_ai_response_json(content: str) -> dict:
     """解析 AI 文本响应中的 JSON。"""
+    content = _THINK_BLOCK.sub("", content)
+    if _THINK_START.search(content):
+        raise TruncatedAIResponseError("AI 推理块未结束，没有完整的分析结果。")
     cleaned = _strip_code_fences(content)
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError as exc:
-        return _extract_first_json_value(cleaned, exc)
+    match = re.search(r"[{\[]", cleaned)
+    if not match:
+        raise json.JSONDecodeError("AI 响应没有 JSON 对象", cleaned, 0)
+    # 只解码第一个顶层值；顶层损坏时不把内部子对象误当成结果。
+    parsed, _ = json.JSONDecoder().raw_decode(cleaned, match.start())
+    if not isinstance(parsed, dict):
+        raise json.JSONDecodeError("AI 分析需要顶层 JSON 对象", cleaned, match.start())
+    return parsed
 
 
 def _coerce_content_parts(content: Any) -> str:
@@ -95,24 +138,3 @@ def _strip_code_fences(content: str) -> str:
     if cleaned.endswith("```"):
         cleaned = cleaned[:-3]
     return cleaned.strip()
-
-
-def _extract_first_json_value(
-    content: str,
-    fallback_error: json.JSONDecodeError,
-):
-    decoder = json.JSONDecoder()
-    last_error: json.JSONDecodeError | None = None
-
-    for start_index, char in enumerate(content):
-        if char not in "{[":
-            continue
-        try:
-            parsed, _ = decoder.raw_decode(content[start_index:])
-            return parsed
-        except json.JSONDecodeError as exc:
-            last_error = exc
-
-    if last_error is not None:
-        raise last_error
-    raise fallback_error

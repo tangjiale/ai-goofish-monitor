@@ -1118,7 +1118,9 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                 item_data["浏览量"] = await safe_get(
                                     item_do, "browseCnt", default="-"
                                 )
-                                # ...[此处可添加更多从详情页解析出的商品信息]...
+                                description = await safe_get(item_do, "desc")
+                                if isinstance(description, str) and description.strip():
+                                    item_data["商品描述"] = description.strip()[:6000]
 
                                 user_id = await safe_get(seller_do, "sellerId")
 
@@ -1152,6 +1154,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                         decision_mode=decision_mode,
                                         analyze_images=analyze_images,
                                         prompt_text=ai_prompt_text,
+                                        purchase_requirements=task_config.get("description") or "",
                                         keyword_rules=tuple(keyword_rules or []),
                                         final_record=final_record,
                                         seller_id=str(user_id) if user_id else None,

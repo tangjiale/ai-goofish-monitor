@@ -38,7 +38,7 @@ function goPrompts() {
 </script>
 
 <template>
-  <header class="flex items-center justify-between px-6 h-16 bg-white/60 backdrop-blur-md border-b border-slate-200/60 sticky top-0 z-[100]">
+  <header class="flex items-center justify-between px-3 sm:px-6 h-14 md:h-16 bg-white/60 backdrop-blur-md border-b border-slate-200/60 sticky top-0 z-[100]">
     <!-- Brand Logo -->
     <RouterLink
       to="/dashboard"
@@ -48,7 +48,7 @@ function goPrompts() {
       <div class="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shadow-lg shadow-primary/20 transition-transform group-hover:rotate-12">
         <Zap class="w-5 h-5 text-white fill-white" />
       </div>
-      <h1 class="text-lg font-black text-slate-800 tracking-tighter">
+      <h1 class="whitespace-nowrap text-sm font-black text-slate-800 tracking-tight sm:text-lg sm:tracking-tighter">
         AI <span class="text-primary">Xianyu</span> Hunter
       </h1>
       <Badge variant="outline" class="ml-2 text-[10px] font-bold border-primary/20 text-primary bg-primary/5 uppercase tracking-widest hidden sm:flex">
@@ -76,7 +76,7 @@ function goPrompts() {
     </div>
 
     <!-- Actions -->
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-1.5 md:gap-3">
       <div class="flex items-center gap-2">
         <LocaleToggle />
       </div>
@@ -85,7 +85,7 @@ function goPrompts() {
          <Button
            variant="ghost"
            size="icon"
-           class="rounded-full text-slate-500 hover:text-primary hover:bg-primary/10"
+           class="hidden rounded-full text-slate-500 hover:text-primary hover:bg-primary/10 md:inline-flex"
            :aria-label="t('header.openNotifications')"
            @click="goNotifications"
          >
@@ -94,7 +94,7 @@ function goPrompts() {
          <Button
            variant="ghost"
            size="icon"
-           class="rounded-full text-slate-500 hover:text-primary hover:bg-primary/10"
+           class="hidden rounded-full text-slate-500 hover:text-primary hover:bg-primary/10 md:inline-flex"
            :aria-label="t('header.openPrompts')"
            @click="goPrompts"
          >

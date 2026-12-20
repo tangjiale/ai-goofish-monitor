@@ -2,6 +2,8 @@ const zhCNExtra = {
   tasks: {
     title: '任务管理',
     toasts: {
+      duplicated: '已复制「{task}」，默认停用',
+      duplicateFailed: '复制任务失败',
       created: '任务创建成功',
       createFailed: '创建任务失败',
       deleted: '任务已删除',
@@ -123,6 +125,7 @@ const zhCNExtra = {
       current: '当前：{path}',
     },
     table: {
+      duplicate: '复制任务',
       headers: { status: '状态', details: '任务详情', crawl: '采集规则', mode: 'AI/关键配置', schedule: '触发规则', actions: '操作' },
       syncing: '数据同步中...',
       empty: '暂无监测任务',

@@ -7,9 +7,11 @@ import sys
 import shutil
 import traceback
 from datetime import datetime, timedelta
+from io import BytesIO
 from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
 
 import requests
+from PIL import Image, ImageOps
 
 # 设置标准输出编码为UTF-8，解决Windows控制台编码问题
 if sys.platform.startswith('win'):
@@ -32,6 +34,8 @@ from src.ai_message_builder import (
 )
 from src.services.ai_response_parser import (
     EmptyAIResponseError,
+    TruncatedAIResponseError,
+    InvalidAnalysisFormatError,
     extract_ai_response_content,
     parse_ai_response_json,
 )
@@ -44,8 +48,10 @@ from src.services.ai_request_compat import (
     is_json_output_unsupported_error,
     is_responses_api_unsupported_error,
     is_temperature_unsupported_error,
+    preferred_ai_api_mode,
     remove_temperature_param,
 )
+from src.services.hard_condition_service import normalize_hard_checks
 from src.services.notification_service import build_notification_service
 from src.utils import convert_goofish_link, retry_on_failure
 
@@ -226,12 +232,16 @@ def cleanup_ai_logs(logs_dir: str, keep_days: int = 1) -> None:
 
 
 def encode_image_to_base64(image_path):
-    """将本地图片文件编码为 Base64 字符串。"""
+    """归一化为实际的 JPEG，限制图片体积并不携带 EXIF。"""
     if not image_path or not os.path.exists(image_path):
         return None
     try:
-        with open(image_path, "rb") as image_file:
-            return base64.b64encode(image_file.read()).decode('utf-8')
+        with Image.open(image_path) as source:
+            frame = ImageOps.exif_transpose(source)
+            frame.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+            with BytesIO() as output:
+                frame.convert("RGB").save(output, format="JPEG", quality=83, optimize=True)
+                return base64.b64encode(output.getvalue()).decode("ascii")
     except Exception as e:
         safe_print(f"编码图片时出错: {e}")
         return None
@@ -246,6 +256,9 @@ def validate_ai_response_format(parsed_response):
         "risk_tags",
         "criteria_analysis"
     ]
+
+    if not isinstance(parsed_response, dict):
+        return False
 
     # 检查顶层字段
     for field in required_fields:
@@ -265,6 +278,10 @@ def validate_ai_response_format(parsed_response):
         return False
 
     # 检查数据类型
+    if not isinstance(parsed_response["prompt_version"], str):
+        return False
+    if not isinstance(parsed_response["reason"], str) or not parsed_response["reason"].strip():
+        return False
     if not isinstance(parsed_response.get("is_recommended"), bool):
         safe_print("   [AI分析] 警告：is_recommended字段不是布尔类型")
         return False
@@ -370,7 +387,12 @@ async def get_ai_analysis(product_data, image_paths=None, prompt_text=""):
 
     # 增强的AI调用，包含更严格的结构化输出控制和重试机制
     max_retries = 4
-    api_mode = CHAT_COMPLETIONS_API_MODE
+    api_mode = preferred_ai_api_mode(MODEL_NAME)
+    max_output_tokens = 4096
+    # GLM-5.3 Flash defaults to maximum reasoning; keep room for the JSON itself.
+    use_glm_low_reasoning = (
+        (MODEL_NAME or "").lower().rsplit("/", 1)[-1] in {"glm-5.3-flash", "glm-5.3-flashx"}
+    )
     use_response_format = ENABLE_RESPONSE_FORMAT
     use_temperature = True
     for attempt in range(max_retries):
@@ -385,11 +407,14 @@ async def get_ai_analysis(product_data, image_paths=None, prompt_text=""):
                 model=MODEL_NAME,
                 messages=messages,
                 temperature=current_temperature,
-                max_output_tokens=4000,
+                max_output_tokens=max_output_tokens,
                 enable_json_output=use_response_format,
             )
             if not use_temperature:
                 request_params = remove_temperature_param(request_params)
+
+            if use_glm_low_reasoning and api_mode == CHAT_COMPLETIONS_API_MODE:
+                request_params["reasoning_effort"] = "low"
 
             request_params = get_ai_request_params(**request_params)
 
@@ -409,7 +434,7 @@ async def get_ai_analysis(product_data, image_paths=None, prompt_text=""):
                 api_mode,
                 request_params,
             )
-            ai_response_content = extract_ai_response_content(response)
+            ai_response_content = extract_ai_response_content(response, allow_reasoning=False)
 
             if AI_DEBUG_MODE:
                 safe_print(f"\n--- [AI DEBUG] 第{attempt + 1}次尝试 ---")
@@ -417,32 +442,36 @@ async def get_ai_analysis(product_data, image_paths=None, prompt_text=""):
                 safe_print(ai_response_content)
                 safe_print("---------------------\n")
 
-            try:
-                parsed_response = parse_ai_response_json(ai_response_content)
+            parsed_response = parse_ai_response_json(ai_response_content)
+            if not validate_ai_response_format(parsed_response):
+                raise InvalidAnalysisFormatError("AI响应格式缺少必需字段或字段类型不正确。")
+            # Optional structured evidence is sanitized without another model call.
+            parsed_response["hard_checks"] = normalize_hard_checks(
+                parsed_response.get("hard_checks"), product_data, image_count=len(image_data_urls),
+            )
+            safe_print(f"   [AI分析] 第{attempt + 1}次尝试成功，响应格式验证通过")
+            return parsed_response
 
-                # 验证响应格式
-                if validate_ai_response_format(parsed_response):
-                    safe_print(f"   [AI分析] 第{attempt + 1}次尝试成功，响应格式验证通过")
-                    return parsed_response
-                safe_print(f"   [AI分析] 第{attempt + 1}次尝试格式验证失败")
-                if attempt < max_retries - 1:
-                    safe_print(f"   [AI分析] 准备第{attempt + 2}次重试...")
-                    continue
-                raise ValueError("AI响应格式缺少必需字段或字段类型不正确。")
-            except json.JSONDecodeError as e:
-                safe_print(f"   [AI分析] 第{attempt + 1}次尝试JSON解析失败: {e}")
-                if attempt < max_retries - 1:
-                    safe_print(f"   [AI分析] 准备第{attempt + 2}次重试...")
-                    continue
-                raise e
-            except EmptyAIResponseError as e:
-                safe_print(f"   [AI分析] 第{attempt + 1}次尝试返回空响应: {e}")
-                if attempt < max_retries - 1:
-                    safe_print(f"   [AI分析] 准备第{attempt + 2}次重试...")
-                    continue
-                raise e
+        except (TruncatedAIResponseError, EmptyAIResponseError, InvalidAnalysisFormatError, json.JSONDecodeError) as exc:
+            safe_print(f"   [AI分析] 第{attempt + 1}次返回无效分析: {exc}")
+            if attempt == max_retries - 1:
+                raise
+            if isinstance(exc, TruncatedAIResponseError):
+                max_output_tokens = min(max_output_tokens * 2, 16384)
+            retry_prompt = combined_text_prompt + (
+                "\n上一轮没有返回可用结果。请只输出一个精简、完整的 JSON 对象，勿省略必需字段。"
+            )
+            messages = [{"role": "user", "content": build_user_message_content(retry_prompt, image_data_urls)}]
 
         except Exception as e:
+            if (
+                use_glm_low_reasoning
+                and api_mode == CHAT_COMPLETIONS_API_MODE
+                and getattr(e, "status_code", None) in (400, 422)
+                and "reasoning_effort" in str(e).lower()
+            ):
+                use_glm_low_reasoning = False
+                safe_print("   [AI分析] 渠道不支持 reasoning_effort，去掉该参数后重试。")
             if (
                 api_mode == CHAT_COMPLETIONS_API_MODE
                 and is_chat_completions_api_unsupported_error(e)

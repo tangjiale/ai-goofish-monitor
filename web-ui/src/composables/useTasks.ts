@@ -63,6 +63,12 @@ export function useTasks() {
     }
   }
 
+  async function duplicateTask(taskId: number) {
+    const task = await taskApi.duplicateTask(taskId)
+    if (!tasks.value.some((entry) => entry.id === task.id)) tasks.value.push(task)
+    return task
+  }
+
   async function updateTask(taskId: number, data: TaskUpdate) {
     error.value = null
     try {
@@ -145,6 +151,7 @@ export function useTasks() {
     error,
     fetchTasks,
     createTask,
+    duplicateTask,
     updateTask,
     removeTask,
     startTask,

@@ -2,9 +2,16 @@
 任务管理服务
 封装任务相关的业务逻辑
 """
+import asyncio
+from pathlib import Path
+from shutil import copyfile
 from typing import List, Optional
+from uuid import uuid4
 from src.domain.models.task import Task, TaskCreate, TaskUpdate
 from src.domain.repositories.task_repository import TaskRepository
+
+
+_copy_lock = asyncio.Lock()
 
 
 class TaskService:
@@ -25,6 +32,49 @@ class TaskService:
         """创建新任务"""
         task = Task(**task_create.model_dump(), is_running=False)
         return await self.repository.save(task)
+
+    async def duplicate_task(self, task_id: int) -> Optional[Task]:
+        """复制设置，不复制原任务的运行状态或触发执行。"""
+        async with _copy_lock:
+            source = await self.repository.find_by_id(task_id)
+            if source is None:
+                return None
+
+            names = {task.task_name for task in await self.repository.find_all()}
+            name = f"{source.task_name}（副本）"
+            index = 2
+            while name in names:
+                name = f"{source.task_name}（副本 {index}）"
+                index += 1
+
+            criteria = await asyncio.to_thread(self._copy_criteria, source)
+            try:
+                return await self.repository.save(source.model_copy(deep=True, update={
+                    "id": None,
+                    "task_name": name,
+                    "enabled": False,
+                    "is_running": False,
+                    "ai_prompt_criteria_file": str(criteria) if criteria else source.ai_prompt_criteria_file,
+                }))
+            except Exception:
+                if criteria:
+                    await asyncio.to_thread(criteria.unlink, missing_ok=True)
+                raise
+
+    @staticmethod
+    def _copy_criteria(task: Task) -> Path | None:
+        if task.decision_mode != "ai" or not task.ai_prompt_criteria_file:
+            return None
+        source = Path(task.ai_prompt_criteria_file).resolve()
+        if not source.is_relative_to(Path("prompts").resolve()) or not source.is_file():
+            return None
+        target = Path("prompts") / f"copy_{uuid4().hex}_criteria.txt"
+        try:
+            copyfile(source, target)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
+        return target
 
     async def update_task(self, task_id: int, task_update: TaskUpdate) -> Task:
         """更新任务"""

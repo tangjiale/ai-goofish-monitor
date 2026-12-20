@@ -41,6 +41,18 @@ const routes = [
         meta: { titleKey: 'routes.results', requiresAuth: true },
       },
       {
+        path: 'candidates',
+        name: 'Candidates',
+        component: () => import('@/views/CandidatesView.vue'),
+        meta: { title: '可买候选', requiresAuth: true },
+      },
+      {
+        path: 'favorites',
+        name: 'Favorites',
+        component: () => import('@/views/FavoritesView.vue'),
+        meta: { titleKey: 'routes.favorites', requiresAuth: true },
+      },
+      {
         path: 'logs',
         name: 'Logs',
         component: () => import('@/views/LogsView.vue'),
@@ -64,6 +76,10 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return savedPosition
+    if (to.path !== from.path) return { top: 0 }
+  },
 })
 
 function updateDocumentTitle() {

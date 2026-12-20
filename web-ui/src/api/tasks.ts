@@ -26,6 +26,11 @@ export async function getTaskGenerationJob(jobId: string): Promise<TaskGeneratio
   return result.job
 }
 
+export async function duplicateTask(taskId: number): Promise<Task> {
+  const result = await http(`/api/tasks/${taskId}/duplicate`, { method: 'POST' })
+  return result.task
+}
+
 export async function updateTask(taskId: number, data: TaskUpdate): Promise<Task> {
   const result = await http(`/api/tasks/${taskId}`, {
     method: 'PATCH',

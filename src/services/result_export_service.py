@@ -4,6 +4,8 @@
 import csv
 from io import StringIO
 
+from src.services.result_storage_service import ResultStatus, classify_result_status
+
 
 EXPORT_HEADERS = [
     "任务名称",
@@ -14,6 +16,7 @@ EXPORT_HEADERS = [
     "发布时间",
     "卖家昵称",
     "AI是否推荐",
+    "结果状态",
     "分析来源",
     "原因",
     "价格观察次数",
@@ -31,7 +34,15 @@ def build_results_csv(records: list[dict]) -> str:
     writer = csv.DictWriter(buffer, fieldnames=EXPORT_HEADERS)
     writer.writeheader()
 
+    labels = {
+        ResultStatus.RECOMMENDED: "推荐购买",
+        ResultStatus.NOT_RECOMMENDED: "不建议购买",
+        ResultStatus.FAILED: "分析失败",
+        ResultStatus.PENDING: "待分析",
+        ResultStatus.SKIPPED: "已跳过分析",
+    }
     for record in records:
+        status = classify_result_status(record)
         item = record.get("商品信息", {}) or {}
         seller = record.get("卖家信息", {}) or {}
         ai_analysis = record.get("ai_analysis", {}) or {}
@@ -45,7 +56,8 @@ def build_results_csv(records: list[dict]) -> str:
                 "当前售价": item.get("当前售价", ""),
                 "发布时间": item.get("发布时间", ""),
                 "卖家昵称": seller.get("卖家昵称") or item.get("卖家昵称", ""),
-                "AI是否推荐": "是" if ai_analysis.get("is_recommended") else "否",
+                "AI是否推荐": {ResultStatus.RECOMMENDED: "是", ResultStatus.NOT_RECOMMENDED: "否"}.get(status, ""),
+                "结果状态": labels[status],
                 "分析来源": ai_analysis.get("analysis_source", ""),
                 "原因": ai_analysis.get("reason", ""),
                 "价格观察次数": price_insight.get("observation_count", ""),

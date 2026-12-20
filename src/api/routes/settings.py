@@ -22,6 +22,7 @@ from src.services.ai_request_compat import (
     create_ai_response_sync,
     is_chat_completions_api_unsupported_error,
     is_responses_api_unsupported_error,
+    preferred_ai_api_mode,
 )
 from src.services.ai_response_parser import extract_ai_response_content
 from src.services.notification_config_service import (
@@ -40,7 +41,7 @@ from src.services.process_service import ProcessService
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 AI_TEST_PROMPT = "Reply with OK only."
-AI_TEST_MAX_OUTPUT_TOKENS = 32
+AI_TEST_MAX_OUTPUT_TOKENS = 512
 
 
 def _reload_env() -> None:
@@ -309,7 +310,7 @@ async def test_ai_settings(settings: dict):
         model_name = settings.get("OPENAI_MODEL_NAME", "")
         client = OpenAI(**client_params)
         messages = [{"role": "user", "content": AI_TEST_PROMPT}]
-        api_mode = CHAT_COMPLETIONS_API_MODE
+        api_mode = preferred_ai_api_mode(model_name)
 
         try:
             response = create_ai_response_sync(
@@ -323,9 +324,12 @@ async def test_ai_settings(settings: dict):
                 ),
             )
         except Exception as exc:
-            if not is_chat_completions_api_unsupported_error(exc):
+            if api_mode == CHAT_COMPLETIONS_API_MODE and is_chat_completions_api_unsupported_error(exc):
+                api_mode = RESPONSES_API_MODE
+            elif api_mode == RESPONSES_API_MODE and is_responses_api_unsupported_error(exc):
+                api_mode = CHAT_COMPLETIONS_API_MODE
+            else:
                 raise
-            api_mode = RESPONSES_API_MODE
             response = create_ai_response_sync(
                 client,
                 api_mode,
@@ -340,7 +344,7 @@ async def test_ai_settings(settings: dict):
         return {
             "success": True,
             "message": "AI模型连接测试成功！",
-            "response": extract_ai_response_content(response),
+            "response": extract_ai_response_content(response, allow_reasoning=False),
         }
     except Exception as exc:
         return {

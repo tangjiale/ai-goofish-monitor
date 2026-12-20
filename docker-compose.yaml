@@ -1,11 +1,16 @@
 services:
   app:
-    image: ${APP_IMAGE:-ghcr.io/usagi-org/ai-goofish:latest}
+    image: ai-goofish-monitor:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn}
     container_name: ai-goofish-monitor-app
-    pull_policy: always
+    pull_policy: never
     init: true
     ports:
-      - "8000:8000"
+      - "8100:8100"
     env_file:
       - .env
     environment:
@@ -14,10 +19,20 @@ services:
       - ./.env:/app/.env
       - ./data:/app/data
       - ./state:/app/state
-      - ./config.json:/app/config.json
+      - type: bind
+        source: ./config.json
+        target: /app/config.json
+        bind:
+          create_host_path: false
       - ./prompts:/app/prompts
       - ./jsonl:/app/jsonl
       - ./logs:/app/logs
       - ./images:/app/images
       - ./price_history:/app/price_history
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('SERVER_PORT', '8100') + '/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
     restart: unless-stopped

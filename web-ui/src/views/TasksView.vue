@@ -28,6 +28,7 @@ const {
   error,
   fetchTasks,
   removeTask,
+  duplicateTask,
   updateTask,
   startTask,
   stopTask,
@@ -44,6 +45,7 @@ const criteriaTask = ref<Task | null>(null)
 const criteriaDescription = ref('')
 const isCriteriaSubmitting = ref(false)
 const isDeleteDialogOpen = ref(false)
+const copyingTaskIds = ref(new Set<number>())
 const taskToDeleteId = ref<number | null>(null)
 const accountOptions = ref<AccountItem[]>([])
 
@@ -52,6 +54,23 @@ const taskToDelete = computed(() => {
   return tasks.value.find((task) => task.id === taskToDeleteId.value) || null
 })
 const editDefaults = computed(() => parseTaskFormDefaults(route.query))
+
+async function handleDuplicateTask(taskId: number) {
+  if (copyingTaskIds.value.has(taskId)) return
+  copyingTaskIds.value.add(taskId)
+  try {
+    const copy = await duplicateTask(taskId)
+    toast({ title: t('tasks.toasts.duplicated', { task: copy.task_name }) })
+  } catch (e) {
+    toast({
+      title: t('tasks.toasts.duplicateFailed'),
+      description: (e as Error).message,
+      variant: 'destructive',
+    })
+  } finally {
+    copyingTaskIds.value.delete(taskId)
+  }
+}
 
 function handleDeleteTask(taskId: number) {
   taskToDeleteId.value = taskId
@@ -270,6 +289,8 @@ onMounted(fetchAccountOptions)
       :tasks="tasks"
       :is-loading="isLoading"
       :stopping-ids="stoppingTaskIds"
+      :copying-ids="copyingTaskIds"
+      @duplicate-task="handleDuplicateTask"
       @delete-task="handleDeleteTask"
       @edit-task="handleEditTask"
       @run-task="handleStartTask"

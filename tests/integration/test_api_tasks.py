@@ -193,3 +193,98 @@ def test_delete_task_stops_runtime_and_reindexes_process_state(
     process_service = api_context["process_service"]
     assert process_service.stopped == [0]
     assert process_service.reindexed == []
+
+
+def test_duplicate_task_keeps_settings_but_not_runtime(api_client, api_context, sample_task_payload, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.chdir(tmp_path)
+    criteria = Path(sample_task_payload["ai_prompt_criteria_file"])
+    criteria.parent.mkdir()
+    criteria.write_text("original criteria", encoding="utf-8")
+
+    async def fail_if_ai_called(*args, **kwargs):
+        raise AssertionError("duplicating must not call AI")
+
+    monkeypatch.setattr("src.api.routes.tasks.generate_criteria", fail_if_ai_called)
+    original = api_client.post("/api/tasks/", json={
+        **sample_task_payload, "account_strategy": "fixed", "account_state_file": "state/qa.json",
+        "region": "成都", "free_shipping": False,
+    }).json()["task"]
+    original_id = original["id"]
+    assert api_client.post(f"/api/tasks/start/{original_id}").status_code == 200
+    original = api_client.get(f"/api/tasks/{original_id}").json()
+    assert original["enabled"] and original["is_running"] and original["next_run_at"]
+    scheduler = api_context["scheduler_service"]
+    reload_calls = scheduler.reload_calls
+
+    response = api_client.post(f"/api/tasks/{original_id}/duplicate")
+    assert response.status_code == 201
+    copy = response.json()["task"]
+    assert copy["task_name"] == f'{original["task_name"]}（副本）'
+    assert copy["id"] != original_id
+    assert copy["enabled"] is False
+    assert copy["is_running"] is False
+    assert copy["next_run_at"] is None
+    excluded = {"id", "task_name", "enabled", "is_running", "next_run_at", "ai_prompt_criteria_file"}
+    assert {k: v for k, v in copy.items() if k not in excluded} == {
+        k: v for k, v in original.items() if k not in excluded
+    }
+    copied_path = Path(copy["ai_prompt_criteria_file"])
+    assert copied_path != criteria
+    assert copied_path.read_text(encoding="utf-8") == "original criteria"
+    assert api_client.get(f"/api/tasks/{original_id}").json() == original
+    assert api_client.get(f'/api/tasks/{copy["id"]}').json() == copy
+    assert api_client.post(f'/api/tasks/start/{copy["id"]}').status_code == 400
+    again = api_client.post(f"/api/tasks/{original_id}/duplicate").json()["task"]
+    assert again["id"] not in {copy["id"], original_id}
+    assert again["task_name"] == f'{original["task_name"]}（副本 2）'
+    assert api_client.post("/api/tasks/9999/duplicate").status_code == 404
+    assert scheduler.reload_calls == reload_calls
+    assert scheduler.get_next_run_time(copy["id"]) is None
+    assert api_context["process_service"].started == [(original_id, original["task_name"])]
+
+    async def generate_new_criteria(*args, **kwargs):
+        return "edited copy criteria"
+
+    monkeypatch.setattr("src.api.routes.tasks.generate_criteria", generate_new_criteria)
+    edited = api_client.patch(f'/api/tasks/{copy["id"]}', json={"description": "Only new units"})
+    assert edited.status_code == 200
+    assert Path(edited.json()["task"]["ai_prompt_criteria_file"]).read_text() == "edited copy criteria"
+    assert criteria.read_text() == "original criteria"
+    assert api_client.get(f'/api/tasks/{copy["id"]}').json()["enabled"] is False
+
+
+def test_edit_copied_task_keeps_old_criteria_if_generation_is_truncated(api_client, sample_task_payload, tmp_path, monkeypatch):
+    from pathlib import Path
+    from src.services.ai_response_parser import TruncatedAIResponseError
+
+    monkeypatch.chdir(tmp_path)
+    path = Path(sample_task_payload["ai_prompt_criteria_file"])
+    path.parent.mkdir()
+    path.write_text("旧分析标准", encoding="utf-8")
+    original = api_client.post("/api/tasks/", json=sample_task_payload).json()["task"]
+    copy = api_client.post(f'/api/tasks/{original["id"]}/duplicate').json()["task"]
+    url = f'/api/tasks/{copy["id"]}'
+    requests = []
+
+    async def truncated(**kwargs):
+        requests.append(kwargs)
+        raise TruncatedAIResponseError("达到 token 上限")
+
+    monkeypatch.setattr("src.api.routes.tasks.generate_criteria", truncated)
+    patch = api_client.patch(url, json={"description": f'  {copy["description"]}\n', "min_price": "9000"})
+    assert patch.status_code == 200
+    assert not requests
+    updated = patch.json()["task"]
+    assert updated["min_price"] == "9000"
+    assert updated["enabled"] is False
+    assert updated["ai_prompt_criteria_file"] == copy["ai_prompt_criteria_file"]
+
+    failed = api_client.patch(url, json={"description": "新增需求", "min_price": "10000"})
+    assert failed.status_code == 502
+    assert "本次修改未保存" in failed.json()["detail"]
+    assert len(requests) == 1
+    assert api_client.get(url).json() == updated
+    assert Path(copy["ai_prompt_criteria_file"]).read_text(encoding="utf-8") == "旧分析标准"
+    assert path.read_text(encoding="utf-8") == "旧分析标准"

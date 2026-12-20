@@ -23,6 +23,7 @@ from src.services.task_generation_runner import (
 from src.services.task_payloads import serialize_task, serialize_tasks
 from src.domain.models.task import TaskCreate, TaskUpdate, TaskGenerateRequest
 from src.prompt_utils import generate_criteria
+from src.services.ai_response_parser import TruncatedAIResponseError
 from src.utils import resolve_task_log_path
 from src.services.account_strategy_service import normalize_account_strategy
 from src.infrastructure.persistence.storage_names import build_result_filename
@@ -84,6 +85,21 @@ async def create_task(
     task = await service.create_task(task_create)
     await _reload_scheduler_if_needed(service, scheduler_service)
     return {"message": "任务创建成功", "task": serialize_task(task, scheduler_service)}
+@router.post("/{task_id}/duplicate", response_model=dict, status_code=201)
+async def duplicate_task(
+    task_id: int,
+    service: TaskService = Depends(get_task_service),
+):
+    """另存一份停用的任务；不会触发 AI 或修改现有调度。"""
+    try:
+        task = await service.duplicate_task(task_id)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="复制 AI 分析标准失败。") from exc
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务未找到")
+    return {"message": "任务已复制，默认停用", "task": serialize_task(task, None)}
+
+
 @router.post("/generate", response_model=dict)
 async def generate_task(
     req: TaskGenerateRequest,
@@ -153,9 +169,11 @@ async def update_task(
 
         current_mode = getattr(existing_task, "decision_mode", "ai") or "ai"
         target_mode = task_update.decision_mode or current_mode
+        if task_update.description is not None:
+            task_update.description = task_update.description.strip()
         description_changed = (
             task_update.description is not None
-            and task_update.description != existing_task.description
+            and task_update.description != (existing_task.description or "").strip()
         )
         switched_to_ai = current_mode != "ai" and target_mode == "ai"
 
@@ -181,7 +199,8 @@ async def update_task(
                     c for c in existing_task.keyword.lower().replace(' ', '_')
                     if c.isalnum() or c in "_-"
                 ).rstrip()
-                output_filename = f"prompts/{safe_keyword}_criteria.txt"
+                # 相同搜索关键词的任务也可以有不同的分析标准。
+                output_filename = f"prompts/task_{task_id}_{safe_keyword}_criteria.txt"
                 print(f"目标文件路径: {output_filename}")
                 print("开始调用 AI 生成新的分析标准...")
                 generated_criteria = await generate_criteria(
@@ -200,12 +219,17 @@ async def update_task(
                 print(f"已更新 ai_prompt_criteria_file 字段为: {output_filename}")
             except HTTPException:
                 raise
-            except Exception as e:
-                error_msg = f"重新生成 criteria 文件时出错: {str(e)}"
-                print(error_msg)
-                import traceback
-                print(traceback.format_exc())
-                raise HTTPException(status_code=500, detail=error_msg)
+            except TruncatedAIResponseError as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail="AI 没有输出完整的分析标准，本次修改未保存，原任务配置不变。请重试，或暂不修改详细需求。",
+                ) from exc
+            except Exception as exc:
+                print(f"任务 {task_id} 更新分析标准失败：{type(exc).__name__}")
+                raise HTTPException(
+                    status_code=502,
+                    detail="暂时无法生成 AI 分析标准，本次修改未保存。请检查模型连接或稍后重试。",
+                ) from exc
         task = await service.update_task(task_id, task_update)
         await _reload_scheduler_if_needed(service, scheduler_service)
         return {"message": "任务更新成功", "task": serialize_task(task, scheduler_service)}

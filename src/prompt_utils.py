@@ -7,6 +7,7 @@ from typing import Awaitable, Callable, Optional
 import aiofiles
 
 from src.infrastructure.external.ai_client import AIClient
+from src.services.ai_response_parser import TruncatedAIResponseError
 
 # The meta-prompt to instruct the AI
 META_PROMPT_TEMPLATE = """
@@ -31,12 +32,14 @@ META_PROMPT_TEMPLATE = """
 1.  **只输出新生成的文本内容**，不要包含任何额外的解释、标题或代码块标记。
 2.  保留范例中的 `[V6.3 核心升级]`、`[V6.4 逻辑修正]` 等版本标记，这有助于保持格式一致性。
 3.  将范例中所有与 "MacBook" 相关的内容，替换为与用户需求商品相关的内容。
-4.  思考并生成针对新商品类型的“一票否决硬性原则”和“危险信号清单”。
+4.  生成针对商品的“一票否决硬性原则”和“危险信号清单”。
+5.  用短条目写完整正文，避免重复、展开推理或增加无关示例。所有购买硬性条件都必须保留。
 """
 
 ProgressCallback = Callable[[str, str], Awaitable[None]]
 # 参考标准大约一千多 token。思考模型还会先输出推理，800 会把正文截掉。
 CRITERIA_MAX_OUTPUT_TOKENS = 8192
+CRITERIA_RETRY_MAX_OUTPUT_TOKENS = 16384
 _THINK_BLOCK_RE = re.compile(
     r"<(?:think|thinking)>.*?</(?:think|thinking)>",
     re.IGNORECASE | re.DOTALL,
@@ -66,7 +69,7 @@ def _read_reference_text(reference_file_path: str) -> str:
 def _strip_reasoning_blocks(text: str) -> str:
     stripped = _THINK_BLOCK_RE.sub("", text).strip()
     if _UNCLOSED_THINK_RE.search(stripped):
-        raise RuntimeError(
+        raise TruncatedAIResponseError(
             "生成分析标准时，模型的思考过程占满了输出长度，正文被截断。"
             "请换一个不输出长思考过程的模型，或提高模型服务允许的输出长度。"
         )
@@ -77,20 +80,23 @@ def _strip_reasoning_blocks(text: str) -> str:
 
 async def _request_generated_text(ai_client: AIClient, prompt: str) -> str:
     print("正在调用AI生成新的分析标准，请稍候...")
-    try:
-        generated_text = await ai_client._call_ai(
-            [{"role": "user", "content": prompt}],
-            temperature=0.5,
-            max_output_tokens=CRITERIA_MAX_OUTPUT_TOKENS,
-            enable_json_output=False,
-        )
-    except Exception as exc:
-        print(f"调用 OpenAI API 时出错: {exc}")
-        raise
+    for budget in (CRITERIA_MAX_OUTPUT_TOKENS, CRITERIA_RETRY_MAX_OUTPUT_TOKENS):
+        try:
+            text = await ai_client._call_ai(
+                [{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_output_tokens=budget,
+                enable_json_output=False,
+                allow_reasoning=False,
+            )
+            return _strip_reasoning_blocks(text)
+        except TruncatedAIResponseError:
+            if budget == CRITERIA_RETRY_MAX_OUTPUT_TOKENS:
+                raise
+            print("AI 分析标准正文被截断，增加输出空间后重试一次。")
+            prompt += "\n请减少解释，只输出完整的规则条目，不要输出思考过程。"
 
-    generated_text = _strip_reasoning_blocks(generated_text)
-    print("AI已成功生成内容。")
-    return generated_text
+    raise AssertionError("unreachable criteria generation state")
 
 
 async def _close_ai_client(

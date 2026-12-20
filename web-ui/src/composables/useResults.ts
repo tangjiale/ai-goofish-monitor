@@ -17,7 +17,9 @@ export function useResults() {
   const insights = ref<ResultInsights | null>(null)
   const totalItems = ref(0)
   const page = ref(1)
-  const limit = ref(100)
+  const limit = 24
+  const pageCount = computed(() => Math.max(1, Math.ceil(totalItems.value / limit)))
+  const productFilters = reactive<{ q?: string; min_price?: number; max_price?: number }>({})
   const blacklistKeywords = ref<string[]>([])
   const taskNameByKeyword = ref<Record<string, string>>({})
   const isFileOptionsReady = ref(false)
@@ -29,23 +31,33 @@ export function useResults() {
   
   const STORAGE_KEY_FILTERS = 'resultFilters'
 
-  function loadPersistedFilters(): Required<Omit<GetResultContentParams, 'page' | 'limit'>> {
-    const defaults: Required<Omit<GetResultContentParams, 'page' | 'limit'>> = {
+  function loadPersistedFilters(): Required<Omit<GetResultContentParams, 'page' | 'limit' | 'q' | 'min_price' | 'max_price'>> {
+    const defaults: Required<Omit<GetResultContentParams, 'page' | 'limit' | 'q' | 'min_price' | 'max_price'>> = {
       recommended_only: false,
       ai_recommended_only: false,
       keyword_recommended_only: false,
       include_hidden: false,
+      result_status: 'all',
       sort_by: 'crawl_time',
       sort_order: 'desc',
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY_FILTERS)
-      if (saved) return { ...defaults, ...JSON.parse(saved) }
+      if (saved) {
+        const stored = { ...defaults, ...JSON.parse(saved) }
+        if (!['all', 'recommended', 'not_recommended', 'failed', 'pending', 'skipped'].includes(stored.result_status)) {
+          stored.result_status = 'all'
+        }
+        if (!['all', 'recommended'].includes(stored.result_status)) {
+          stored.recommended_only = stored.ai_recommended_only = stored.keyword_recommended_only = false
+        }
+        return stored
+      }
     } catch { /* ignore */ }
     return defaults
   }
 
-  const filters = reactive<Required<Omit<GetResultContentParams, 'page' | 'limit'>>>(loadPersistedFilters())
+  const filters = reactive<Required<Omit<GetResultContentParams, 'page' | 'limit' | 'q' | 'min_price' | 'max_price'>>>(loadPersistedFilters())
 
   const isLoading = ref(false)
   const error = ref<Error | null>(null)
@@ -85,10 +97,13 @@ export function useResults() {
     }
   }
 
+  let resultsRequest = 0
   async function fetchResults() {
+    const request = ++resultsRequest
     if (!selectedFile.value) {
       results.value = []
       totalItems.value = 0
+      isLoading.value = false
       return
     }
 
@@ -97,17 +112,25 @@ export function useResults() {
     try {
       const data = await resultsApi.getResultContent(selectedFile.value, {
         ...filters,
+        ...productFilters,
         page: page.value,
-        limit: limit.value,
+        limit,
       })
-      results.value = data.items
+      if (request !== resultsRequest) return
       totalItems.value = data.total_items
+      if (page.value > pageCount.value) {
+        page.value = pageCount.value
+        await fetchResults()
+        return
+      }
+      results.value = data.items
     } catch (e) {
+      if (request !== resultsRequest) return
       if (e instanceof Error) error.value = e
       results.value = []
       totalItems.value = 0
     } finally {
-      isLoading.value = false
+      if (request === resultsRequest) isLoading.value = false
     }
   }
 
@@ -195,7 +218,7 @@ export function useResults() {
 
   function exportSelectedResults() {
     if (!selectedFile.value) return
-    resultsApi.downloadResultExport(selectedFile.value, { ...filters })
+    resultsApi.downloadResultExport(selectedFile.value, { ...filters, ...productFilters })
   }
 
   async function deleteSelectedFile(filename?: string) {
@@ -254,7 +277,10 @@ export function useResults() {
   watch(filters, (val) => {
     localStorage.setItem(STORAGE_KEY_FILTERS, JSON.stringify(val))
   }, { deep: true })
-  watch([selectedFile, filters], fetchResults, { deep: true })
+  watch([selectedFile, filters, productFilters], () => {
+    page.value = 1
+    fetchResults()
+  }, { deep: true })
   watch(selectedFile, () => {
     fetchInsights()
     fetchBlacklistRules()
@@ -299,6 +325,10 @@ export function useResults() {
     results,
     insights,
     totalItems,
+    page,
+    pageCount,
+    productFilters,
+    fetchResults,
     filters,
     isLoading,
     error,

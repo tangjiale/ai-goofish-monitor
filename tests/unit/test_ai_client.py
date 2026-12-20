@@ -337,3 +337,42 @@ def test_legacy_config_client_initializes_with_bracketed_no_proxy(tmp_path):
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+def test_criteria_client_uses_low_glm_reasoning_and_can_drop_unsupported_parameter():
+    client = AIClient.__new__(AIClient)
+    client.settings = SimpleNamespace(
+        model_name="vendor/GLM-5.3-Flash", enable_response_format=False, enable_thinking=False,
+    )
+    history = []
+
+    class UnsupportedEffort(ValueError):
+        status_code = 422
+
+    async def fake_create(**kwargs):
+        history.append(kwargs)
+        if len(history) == 1:
+            raise UnsupportedEffort("reasoning_effort is not supported")
+        return SimpleNamespace(choices=[SimpleNamespace(
+            finish_reason="stop", message=SimpleNamespace(content="完整规则", reasoning_content="内部思考")
+        )])
+
+    client.client = _build_fake_client(fake_create)
+    assert asyncio.run(client._call_ai([{"role": "user", "content": "hi"}], allow_reasoning=False)) == "完整规则"
+    assert history[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in history[1]
+
+
+def test_criteria_client_does_not_treat_reasoning_as_final_text():
+    client = AIClient.__new__(AIClient)
+    client.settings = SimpleNamespace(model_name="GLM-5.3-Flash", enable_response_format=False, enable_thinking=False)
+
+    async def fake_create(**kwargs):
+        assert kwargs["reasoning_effort"] == "low"
+        return SimpleNamespace(choices=[SimpleNamespace(
+            finish_reason="stop", message=SimpleNamespace(content=None, reasoning_content="内部草稿")
+        )])
+
+    client.client = _build_fake_client(fake_create)
+    with pytest.raises(ValueError, match="AI响应内容为空"):
+        asyncio.run(client._call_ai([{"role": "user", "content": "hi"}], allow_reasoning=False))

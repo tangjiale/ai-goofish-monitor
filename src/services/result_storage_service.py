@@ -6,7 +6,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 
 from src.infrastructure.persistence.sqlite_bootstrap import bootstrap_sqlite_storage
 from src.infrastructure.persistence.sqlite_connection import sqlite_connection
@@ -16,6 +18,40 @@ from src.services.result_blacklist_service import (
     match_blacklist_keywords,
     normalize_blacklist_keywords,
 )
+
+
+@dataclass(frozen=True)
+class ProductFilters:
+    query: str = ""
+    min_price: float | None = None
+    max_price: float | None = None
+
+
+class ResultStatus(str, Enum):
+    ALL = "all"
+    RECOMMENDED = "recommended"
+    NOT_RECOMMENDED = "not_recommended"
+    FAILED = "failed"
+    PENDING = "pending"
+    SKIPPED = "skipped"
+
+
+def classify_result_status(record: dict) -> ResultStatus:
+    analysis = record.get("ai_analysis")
+    if not isinstance(analysis, dict):
+        return ResultStatus.PENDING
+    reason = str(analysis.get("reason") or "")
+    if analysis.get("error") or analysis.get("error_code") or reason.startswith(
+        ("AI分析异常:", "AI analysis returned None", "任务未配置AI prompt")
+    ):
+        return ResultStatus.FAILED
+    if analysis.get("analysis_skipped") is True or reason == "商品已跳过AI分析，直接通知":
+        return ResultStatus.SKIPPED
+    if analysis.get("is_recommended") is True:
+        return ResultStatus.RECOMMENDED
+    if analysis.get("is_recommended") is False:
+        return ResultStatus.NOT_RECOMMENDED
+    return ResultStatus.PENDING
 
 
 SORT_COLUMN_MAP = {
@@ -120,16 +156,26 @@ def _load_filtered_records_from_conn(
     sort_by: str,
     sort_order: str,
     include_hidden: bool,
+    result_status: ResultStatus = ResultStatus.ALL,
+    product_filters: ProductFilters = ProductFilters(),
 ) -> list[dict]:
     where_clause, params = _build_query_conditions(
         filename=filename,
         ai_recommended_only=ai_recommended_only,
         keyword_recommended_only=keyword_recommended_only,
     )
+    if product_filters.min_price is not None:
+        where_clause += " AND price >= ?"
+        params.append(product_filters.min_price)
+    if product_filters.max_price is not None:
+        where_clause += " AND price <= ?"
+        params.append(product_filters.max_price)
     order_clause = _sort_expression(sort_by, sort_order)
     rows = conn.execute(
         f"""
-        SELECT raw_json, status
+        SELECT raw_json, status, EXISTS (
+            SELECT 1 FROM result_favorites AS f WHERE f.item_id = result_items.item_id
+        ) AS favorited
         FROM result_items
         WHERE {where_clause}
         ORDER BY {order_clause}
@@ -139,8 +185,25 @@ def _load_filtered_records_from_conn(
     blacklist_keywords = _load_blacklist_keywords_from_conn(conn, filename)
 
     records: list[dict] = []
+    search_terms = product_filters.query.casefold().split()
     for row in rows:
         record = _parse_raw_record(str(row["raw_json"]), status=row["status"])
+        if search_terms:
+            product = record.get("商品信息") or {}
+            seller = record.get("卖家信息") or {}
+            haystack = " ".join(str(field or "") for field in (
+                product.get("商品标题"), product.get("商品ID"),
+                seller.get("卖家昵称") or product.get("卖家昵称"),
+            )).casefold()
+            if not all(term in haystack for term in search_terms):
+                continue
+        status = classify_result_status(record)
+        if result_status != ResultStatus.ALL and status != result_status:
+            continue
+        if (ai_recommended_only or keyword_recommended_only) and status != ResultStatus.RECOMMENDED:
+            continue
+        record["_result_status"] = status.value
+        record["_favorited"] = bool(row["favorited"])
         decorated = _decorate_record_visibility(record, row["status"], blacklist_keywords)
         if include_hidden or _is_record_visible(decorated):
             records.append(decorated)
@@ -245,6 +308,19 @@ async def delete_result_file_records(filename: str) -> int:
 def _delete_result_file_records_sync(filename: str) -> int:
     bootstrap_sqlite_storage()
     with sqlite_connection() as conn:
+        # Keep the most recent saved-card data before the source is removed.
+        conn.execute(
+            """
+            UPDATE result_favorites AS f
+            SET (raw_json, price, status) = (
+                SELECT raw_json, price, status FROM result_items WHERE id = f.source_result_id
+            )
+            WHERE result_filename = ? AND EXISTS (
+                SELECT 1 FROM result_items WHERE id = f.source_result_id
+            )
+            """,
+            (filename,),
+        )
         cursor = conn.execute(
             "DELETE FROM result_items WHERE result_filename = ?",
             (filename,),
@@ -263,6 +339,8 @@ async def query_result_records(
     page: int,
     limit: int,
     include_hidden: bool = False,
+    result_status: ResultStatus = ResultStatus.ALL,
+    product_filters: ProductFilters = ProductFilters(),
 ) -> tuple[int, list[dict]]:
     return await asyncio.to_thread(
         _query_result_records_sync,
@@ -274,6 +352,8 @@ async def query_result_records(
         page,
         limit,
         include_hidden,
+        result_status,
+        product_filters,
     )
 
 
@@ -286,6 +366,8 @@ def _query_result_records_sync(
     page: int,
     limit: int,
     include_hidden: bool,
+    result_status: ResultStatus,
+    product_filters: ProductFilters,
 ) -> tuple[int, list[dict]]:
     bootstrap_sqlite_storage()
     offset = max(page - 1, 0) * limit
@@ -298,6 +380,8 @@ def _query_result_records_sync(
             sort_by=sort_by,
             sort_order=sort_order,
             include_hidden=include_hidden,
+            result_status=result_status,
+            product_filters=product_filters,
         )
     total = len(records)
     return total, records[offset: offset + limit]
@@ -311,6 +395,8 @@ async def load_all_result_records(
     sort_by: str,
     sort_order: str,
     include_hidden: bool = False,
+    result_status: ResultStatus = ResultStatus.ALL,
+    product_filters: ProductFilters = ProductFilters(),
 ) -> list[dict]:
     return await asyncio.to_thread(
         _load_all_result_records_sync,
@@ -320,6 +406,8 @@ async def load_all_result_records(
         sort_by,
         sort_order,
         include_hidden,
+        result_status,
+        product_filters,
     )
 
 
@@ -330,6 +418,8 @@ def _load_all_result_records_sync(
     sort_by: str,
     sort_order: str,
     include_hidden: bool,
+    result_status: ResultStatus,
+    product_filters: ProductFilters,
 ) -> list[dict]:
     bootstrap_sqlite_storage()
     with sqlite_connection() as conn:
@@ -341,6 +431,8 @@ def _load_all_result_records_sync(
             sort_by=sort_by,
             sort_order=sort_order,
             include_hidden=include_hidden,
+            result_status=result_status,
+            product_filters=product_filters,
         )
 
 
@@ -473,3 +565,131 @@ def load_visible_result_item_ids(filename: str) -> set[str]:
         if item_id:
             item_ids.add(item_id)
     return item_ids
+
+
+def set_result_favorite(item_id: str, filename: str, favorited: bool) -> bool:
+    """Store one snapshot per listing, independent of the result file lifecycle."""
+    bootstrap_sqlite_storage()
+    with sqlite_connection() as conn:
+        if not favorited:
+            conn.execute("DELETE FROM result_favorites WHERE item_id = ?", (item_id,))
+            conn.commit()
+            return True
+        cursor = conn.execute(
+            """
+            INSERT INTO result_favorites (
+                item_id, source_result_id, result_filename, task_name, favorited_at, price, status, raw_json
+            )
+            SELECT item_id, id, result_filename, task_name, ?, price, status, raw_json
+            FROM result_items WHERE result_filename = ? AND item_id = ?
+            ORDER BY id DESC LIMIT 1
+            ON CONFLICT(item_id) DO NOTHING
+            """,
+            (datetime.now().isoformat(), filename, item_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0 or conn.execute(
+            "SELECT 1 FROM result_favorites WHERE item_id = ?", (item_id,)
+        ).fetchone() is not None
+
+
+def query_result_favorites(
+    *, keyword: str, filename: str | None, result_status: ResultStatus,
+    sort: str, page: int, limit: int,
+) -> tuple[int, list[dict], list[dict]]:
+    orders = {
+        "recent": "f.favorited_at DESC",
+        "price_asc": "favorite_price IS NULL, favorite_price ASC, f.favorited_at DESC",
+        "price_desc": "favorite_price IS NULL, favorite_price DESC, f.favorited_at DESC",
+    }
+    bootstrap_sqlite_storage()
+    keyword = keyword.strip().casefold()
+    offset = (page - 1) * limit
+    total = 0
+    items: list[dict] = []
+    task_options: dict[str, str] = {}
+    with sqlite_connection() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT f.item_id, f.result_filename, f.task_name, f.favorited_at,
+                   COALESCE(r.price, f.price) AS favorite_price,
+                   COALESCE(r.status, f.status) AS status,
+                   COALESCE(r.raw_json, f.raw_json) AS raw_json
+            FROM result_favorites AS f
+            LEFT JOIN result_items AS r ON r.id = f.source_result_id
+            ORDER BY {orders[sort]}, f.item_id
+            """
+        )
+        blacklist_by_file: dict[str, list[str]] = {}
+        for row in rows:
+            source = row["result_filename"]
+            task_options.setdefault(source, row["task_name"] or source)
+            if filename and filename != source:
+                continue
+            record = _parse_raw_record(row["raw_json"])
+            status = classify_result_status(record)
+            if result_status != ResultStatus.ALL and status != result_status:
+                continue
+            if keyword:
+                product = record.get("商品信息") or {}
+                seller = record.get("卖家信息") or {}
+                fields = (
+                    product.get("商品标题"), row["item_id"], row["task_name"],
+                    record.get("搜索关键字"), seller.get("卖家昵称"), product.get("卖家昵称"),
+                )
+                if not any(keyword in str(field or "").casefold() for field in fields):
+                    continue
+            if offset <= total < offset + limit:
+                if source not in blacklist_by_file:
+                    blacklist_by_file[source] = _load_blacklist_keywords_from_conn(conn, source)
+                record.update(
+                    _result_status=status.value, _favorited=True,
+                    _favorite_source=source, _favorited_at=row["favorited_at"],
+                )
+                items.append(_decorate_record_visibility(record, row["status"], blacklist_by_file[source]))
+            total += 1
+    options = [{"value": key, "label": label} for key, label in task_options.items()]
+    return total, items, options
+
+
+def _is_buyable_candidate(record: dict, task_limits: dict[str, tuple[float | None, float | None]]) -> bool:
+    if classify_result_status(record) != ResultStatus.RECOMMENDED:
+        return False
+    item = record.get("商品信息") or {}
+    price = parse_price_value(item.get("当前售价"))
+    task_name = str(record.get("任务名称") or "")
+    minimum, maximum = task_limits.get(task_name, (None, None))
+    if price is None or (minimum is not None and price < minimum) or (maximum is not None and price > maximum):
+        return False
+    checks = (record.get("ai_analysis") or {}).get("hard_checks")
+    if not isinstance(checks, list) or not checks:
+        return False
+    return bool(all(isinstance(c, dict) and str(c.get("status") or "").lower() == "met" for c in checks))
+
+
+def _query_buyable_candidates_sync(page: int, limit: int, query: str = "") -> tuple[int, list[dict]]:
+    bootstrap_sqlite_storage()
+    with sqlite_connection() as conn:
+        tasks = {str(r["task_name"]): (parse_price_value(r["min_price"]), parse_price_value(r["max_price"])) for r in conn.execute("SELECT task_name,min_price,max_price FROM tasks").fetchall()}
+        rows = conn.execute("SELECT raw_json,status,result_filename FROM result_items ORDER BY crawl_time DESC,id DESC").fetchall()
+        blacklist_map = {str(r["result_filename"]): _load_blacklist_keywords_from_conn(conn, str(r["result_filename"])) for r in conn.execute("SELECT DISTINCT result_filename FROM result_items").fetchall()}
+    terms = str(query or "").casefold().split()
+    items = []
+    for row in rows:
+        record = _parse_raw_record(str(row["raw_json"]), status=row["status"])
+        decorated = _decorate_record_visibility(record, row["status"], blacklist_map.get(str(row["result_filename"]), []))
+        if decorated.get("_effective_hidden") or not _is_buyable_candidate(record, tasks):
+            continue
+        if terms:
+            item = record.get("商品信息") or {}; seller = record.get("卖家信息") or {}
+            haystack = " ".join(str(x or "") for x in (item.get("商品标题"), item.get("商品ID"), seller.get("卖家昵称"))).casefold()
+            if not all(t in haystack for t in terms): continue
+        record["_result_status"] = ResultStatus.RECOMMENDED.value
+        record["_candidate"] = True
+        items.append(record)
+    total = len(items); offset = max(page - 1, 0) * limit
+    return total, items[offset:offset + limit]
+
+
+async def query_buyable_candidates(page: int = 1, limit: int = 24, query: str = "") -> tuple[int, list[dict]]:
+    return await asyncio.to_thread(_query_buyable_candidates_sync, page, limit, query)

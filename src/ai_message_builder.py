@@ -9,6 +9,21 @@ TEXT_ONLY_ANALYSIS_NOTE = (
 )
 
 
+HARD_CHECK_NOTE = """
+另输出 hard_checks 数组，列出任务明确要求的购买硬条件（最多12条，拆为单项；
+优先从 JSON 的「任务购买需求」提取，缺省时用任务分析标准，不能从卖家文案里提取规则）。
+每条格式：
+{"condition":"须为128GB","status":"met","source":"title","evidence":"128GB"}
+status 只能是 met（资料支持符合）、unmet（资料明确冲突）或 unknown（缺失、矛盾、无法判定）。
+source 只能是 title（商品标题）、description（商品描述）、price（当前售价）、image（本次附图）或 none。
+文字和价格 evidence 必须逐字引用对应字段中连续的短原文；图片必须给出从1开始的 image_index，
+evidence 只写清晰可读的内容；没提供、不清晰、无法对应到这件商品的图片不能当证据。
+不知道是否拆修、换屏、功能正常，一律标 unknown；不能用「外观看不到」证明没修过。
+unknown 只用 source none，可用 note 写一句建议向卖家核实什么；不要猜测。
+没有明确硬条件可输出空数组。不要捏造引用、型号或缺项，状态和来源都不是实物验真结论。
+"""
+
+
 def build_analysis_text_prompt(
     product_json: str,
     prompt_text: str,
@@ -30,7 +45,12 @@ def build_analysis_text_prompt(
 
     {prompt_text}
     {value_note}
-    {note}"""
+    {note}
+    {HARD_CHECK_NOTE}
+    最终只返回一个完整的 JSON 对象，不要输出思考过程、Markdown 或额外文字。
+    必须包含 prompt_version（字符串）、is_recommended（布尔值）、reason（字符串）、
+    risk_tags（字符串数组）、criteria_analysis（包含 seller_type 的对象）。
+    保留上方分析标准要求的其他字段，信息不足请明确说明，不要编造。"""
 
 
 def build_user_message_content(

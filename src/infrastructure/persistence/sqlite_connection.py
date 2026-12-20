@@ -97,6 +97,18 @@ SCHEMA_STATEMENTS = (
         updated_at TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS result_favorites (
+        item_id TEXT PRIMARY KEY NOT NULL,
+        source_result_id INTEGER NOT NULL,
+        result_filename TEXT NOT NULL,
+        task_name TEXT NOT NULL,
+        favorited_at TEXT NOT NULL,
+        price REAL,
+        status TEXT NOT NULL,
+        raw_json TEXT NOT NULL
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS idx_tasks_name ON tasks(task_name)",
     """
     CREATE INDEX IF NOT EXISTS idx_results_filename_crawl
