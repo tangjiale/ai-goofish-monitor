@@ -12,6 +12,8 @@ export interface ProductInfo {
   "发布时间"?: string;
   "商品ID": string;
   "商品图片列表"?: string[];
+  "商品描述"?: string;
+  "描述"?: string;
   "商品主图链接"?: string;
   "浏览量"?: string | number;
 }

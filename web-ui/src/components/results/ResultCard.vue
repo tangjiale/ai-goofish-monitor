@@ -80,6 +80,7 @@ const hiddenLabel = computed(() => {
 })
 
 const expanded = ref(false)
+const showDetails = ref(false)
 </script>
 
 <template>
@@ -227,9 +228,16 @@ const expanded = ref(false)
           <span>{{ crawlTime }}</span>
         </div>
       </div>
-      <a :href="info.商品链接" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1 text-primary font-bold hover:gap-1.5 transition-all">
-        {{ t('results.card.detail') }} <ExternalLink class="w-3 h-3" />
-      </a>
+      <div class="flex items-center gap-3"><button type="button" class="font-bold text-slate-600 hover:text-primary" @click="showDetails = true">详情</button><a :href="info.商品链接" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1 text-primary font-bold hover:gap-1.5 transition-all">{{ t('results.card.detail') }} <ExternalLink class="w-3 h-3" /></a></div>
     </CardFooter>
   </Card>
+  <div v-if="showDetails" class="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/40 p-3 sm:items-center" role="dialog" aria-modal="true" @click.self="showDetails = false">
+    <section class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+      <div class="mb-4 flex items-start justify-between gap-4"><div><h2 class="text-lg font-bold text-slate-900">{{ info.商品标题 }}</h2><p class="mt-1 text-sm text-slate-500">卖家：{{ seller.卖家昵称 || info.卖家昵称 || '未知' }} · 当前价：{{ info.当前售价 || '未知' }}</p></div><button type="button" class="rounded-lg px-3 py-1 text-slate-500 hover:bg-slate-100" @click="showDetails = false">关闭</button></div>
+      <div v-if="info.商品图片列表?.length" class="mb-4 flex gap-2 overflow-x-auto"><img v-for="(image, index) in info.商品图片列表" :key="index" :src="image" class="h-20 w-20 rounded-lg object-cover" alt="商品图片" /></div>
+      <div class="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 class="mb-1 font-semibold">卖家原文/商品描述</h3><p class="whitespace-pre-wrap text-sm text-slate-700">{{ info.商品描述 || info.描述 || '暂无卖家描述' }}</p></div>
+      <div class="mb-4 rounded-xl border border-blue-100 bg-blue-50/60 p-3"><h3 class="mb-2 font-semibold text-blue-900">AI 分析证据</h3><p class="whitespace-pre-wrap text-sm text-slate-700">{{ ai?.reason || '暂无 AI 分析' }}</p><HardConditions v-if="ai?.hard_checks?.length" :checks="ai.hard_checks" class="mt-3" /></div>
+      <div class="rounded-xl border border-amber-100 bg-amber-50/60 p-3 text-sm text-amber-800">平台验货或 AI 分析不能证明商品一定正品，请以平台规则和实物核验为准。</div>
+    </section>
+  </div>
 </template>
