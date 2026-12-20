@@ -16,9 +16,9 @@ class NotificationService:
     _recent: dict[str, float] = {}
     """通知服务"""
 
-    def __init__(self, clients: List[NotificationClient]):
+    def __init__(self, clients: List[NotificationClient], cooldown_seconds: int = 0):
         self.clients = [client for client in clients if client.is_enabled()]
-        self.cooldown_seconds = 0
+        self.cooldown_seconds = max(0, int(cooldown_seconds or 0))
 
     async def send_notification(
         self,
@@ -86,4 +86,4 @@ def build_notification_service(
     settings: NotificationSettings | None = None,
 ) -> NotificationService:
     notification_settings = settings or load_notification_settings()
-    return NotificationService(build_notification_clients(notification_settings))
+    return NotificationService(build_notification_clients(notification_settings), notification_settings.alert_cooldown_seconds)
