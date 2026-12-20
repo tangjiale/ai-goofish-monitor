@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from typing import List
 import os
 import aiofiles
+import asyncio
 from src.api.dependencies import (
     get_process_service,
     get_scheduler_service,
@@ -203,10 +204,10 @@ async def update_task(
                 output_filename = f"prompts/task_{task_id}_{safe_keyword}_criteria.txt"
                 print(f"目标文件路径: {output_filename}")
                 print("开始调用 AI 生成新的分析标准...")
-                generated_criteria = await generate_criteria(
+                generated_criteria = await asyncio.wait_for(generate_criteria(
                     user_description=description_for_ai,
                     reference_file_path="prompts/macbook_criteria.txt"
-                )
+                ), timeout=90)
                 if not generated_criteria or len(generated_criteria.strip()) == 0:
                     print("AI 返回的内容为空")
                     raise HTTPException(status_code=500, detail="AI 未能生成分析标准，返回内容为空。")
@@ -219,6 +220,8 @@ async def update_task(
                 print(f"已更新 ai_prompt_criteria_file 字段为: {output_filename}")
             except HTTPException:
                 raise
+            except asyncio.TimeoutError as exc:
+                raise HTTPException(status_code=504, detail="AI 生成分析标准超时，本次修改未保存。请稍后重试。") from exc
             except TruncatedAIResponseError as exc:
                 raise HTTPException(
                     status_code=502,

@@ -249,6 +249,9 @@ function handleSubmit() {
   }
 
   submitData.decision_mode = decisionMode
+  if (props.mode === 'edit' && props.initialData && String(submitData.description || '').trim() === String(props.initialData.description || '').trim()) {
+    delete submitData.description
+  }
   submitData.account_strategy = currentAccountStrategy
   submitData.analyze_images = submitData.analyze_images !== false
   submitData.keyword_rules = decisionMode === 'keyword' ? keywordRules : []
