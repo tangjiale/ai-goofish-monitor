@@ -326,10 +326,10 @@ function handleSubmit() {
       <div class="grid gap-2 sm:grid-cols-4 sm:gap-4">
         <Label class="pt-1 sm:text-right">购买意图</Label>
         <div class="grid gap-2 sm:col-span-3 md:grid-cols-2">
-          <Textarea v-model="(form.purchase_requirements as any).must" class="min-h-[70px]" placeholder="必须满足：每行一项，如 256GB、国行" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), must: String(v).split('\n').filter(Boolean) })" />
-          <Textarea v-model="(form.purchase_requirements as any).forbidden" class="min-h-[70px]" placeholder="禁止项：每行一项，如 拆修、锁机" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), forbidden: String(v).split('\n').filter(Boolean) })" />
-          <Textarea v-model="(form.purchase_requirements as any).acceptable" class="min-h-[70px]" placeholder="可接受：每行一项，如 轻微磕碰" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), acceptable: String(v).split('\n').filter(Boolean) })" />
-          <Input :model-value="(form.purchase_requirements as any).condition || ''" placeholder="新旧程度/维修/配件要求" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), condition: String(v) })" />
+          <div><Label class="mb-1 block text-xs">必须满足</Label><Textarea :model-value="((form.purchase_requirements as any).must || []).join('\n')" class="min-h-[70px]" placeholder="每行一项，如 256GB、国行" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), must: String(v).split('\n').map(x => x.trim()).filter(Boolean) })" /></div>
+          <div><Label class="mb-1 block text-xs">禁止项</Label><Textarea :model-value="((form.purchase_requirements as any).forbidden || []).join('\n')" class="min-h-[70px]" placeholder="每行一项，如 拆修、锁机" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), forbidden: String(v).split('\n').map(x => x.trim()).filter(Boolean) })" /></div>
+          <div><Label class="mb-1 block text-xs">可接受</Label><Textarea :model-value="((form.purchase_requirements as any).acceptable || []).join('\n')" class="min-h-[70px]" placeholder="每行一项，如 轻微磕碰" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), acceptable: String(v).split('\n').map(x => x.trim()).filter(Boolean) })" /></div>
+          <div><Label class="mb-1 block text-xs">新旧程度 / 维修 / 配件要求</Label><Textarea :model-value="(form.purchase_requirements as any).condition || ''" class="min-h-[70px]" placeholder="请输入可接受的新旧程度、维修和配件要求" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), condition: String(v) })" /></div>
           <p class="text-xs text-slate-500 md:col-span-2">这些字段只保存为任务条件，不会自动触发模型或覆盖原有详细需求。</p>
         </div>
       </div>
