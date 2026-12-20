@@ -43,6 +43,7 @@ SCHEMA_STATEMENTS = (
         region TEXT,
         decision_mode TEXT NOT NULL,
         keyword_rules_json TEXT NOT NULL,
+        purchase_requirements_json TEXT NOT NULL DEFAULT '{}',
         is_running INTEGER NOT NULL
     )
     """,
@@ -154,8 +155,15 @@ def _apply_pragmas(conn: sqlite3.Connection) -> None:
 def init_schema(conn: sqlite3.Connection) -> None:
     for statement in SCHEMA_STATEMENTS:
         conn.execute(statement)
+    _migrate_purchase_requirements(conn)
     _migrate_result_items_status(conn)
     conn.commit()
+
+
+def _migrate_purchase_requirements(conn: sqlite3.Connection) -> None:
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()]
+    if "purchase_requirements_json" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN purchase_requirements_json TEXT NOT NULL DEFAULT '{}'" )
 
 
 def _migrate_result_items_status(conn: sqlite3.Connection) -> None:

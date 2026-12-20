@@ -115,6 +115,8 @@ watch(() => [props.mode, props.initialData, props.defaultValues, props.defaultAc
       decision_mode: defaultValues.decision_mode || props.initialData.decision_mode || 'ai',
     }
     keywordRulesInput.value = (defaultValues.keyword_rules || props.initialData.keyword_rules || []).join('\n')
+    const req = defaultValues.purchase_requirements || props.initialData.purchase_requirements || {}
+    form.value.purchase_requirements = req
     // 编辑模式下，根据 cron 值判断模式
     const cronVal = defaultValues.cron ?? props.initialData.cron ?? ''
     cronMode.value = isPresetCronValue(cronVal) ? 'preset' : 'custom'
@@ -134,6 +136,7 @@ watch(() => [props.mode, props.initialData, props.defaultValues, props.defaultAc
       free_shipping: true,
       new_publish_option: '__none__',
       region: '',
+      purchase_requirements: {},
       decision_mode: 'ai',
       ...defaultValues,
     }
@@ -249,6 +252,7 @@ function handleSubmit() {
   submitData.account_strategy = currentAccountStrategy
   submitData.analyze_images = submitData.analyze_images !== false
   submitData.keyword_rules = decisionMode === 'keyword' ? keywordRules : []
+  submitData.purchase_requirements = form.value.purchase_requirements || {}
   if (decisionMode === 'keyword' && !submitData.description) {
     submitData.description = ''
   }
@@ -316,6 +320,17 @@ function handleSubmit() {
             class="min-h-[120px]"
             :placeholder="t('tasks.form.keywordRulesPlaceholder')"
           />
+        </div>
+      </div>
+
+      <div class="grid gap-2 sm:grid-cols-4 sm:gap-4">
+        <Label class="pt-1 sm:text-right">购买意图</Label>
+        <div class="grid gap-2 sm:col-span-3 md:grid-cols-2">
+          <Textarea v-model="(form.purchase_requirements as any).must" class="min-h-[70px]" placeholder="必须满足：每行一项，如 256GB、国行" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), must: String(v).split('\n').filter(Boolean) })" />
+          <Textarea v-model="(form.purchase_requirements as any).forbidden" class="min-h-[70px]" placeholder="禁止项：每行一项，如 拆修、锁机" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), forbidden: String(v).split('\n').filter(Boolean) })" />
+          <Textarea v-model="(form.purchase_requirements as any).acceptable" class="min-h-[70px]" placeholder="可接受：每行一项，如 轻微磕碰" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), acceptable: String(v).split('\n').filter(Boolean) })" />
+          <Input :model-value="(form.purchase_requirements as any).condition || ''" placeholder="新旧程度/维修/配件要求" @update:model-value="(v) => (form.purchase_requirements = { ...(form.purchase_requirements || {}), condition: String(v) })" />
+          <p class="text-xs text-slate-500 md:col-span-2">这些字段只保存为任务条件，不会自动触发模型或覆盖原有详细需求。</p>
         </div>
       </div>
 

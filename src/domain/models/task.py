@@ -129,6 +129,7 @@ class Task(BaseModel):
     region: Optional[str] = None
     decision_mode: Literal["ai", "keyword"] = "ai"
     keyword_rules: List[str] = Field(default_factory=list)
+    purchase_requirements: dict = Field(default_factory=dict)
     is_running: bool = False
 
     @model_validator(mode="before")
@@ -246,6 +247,7 @@ class TaskUpdate(BaseModel):
     region: Optional[str] = None
     decision_mode: Optional[Literal["ai", "keyword"]] = None
     keyword_rules: Optional[List[str]] = None
+    purchase_requirements: Optional[dict] = None
     is_running: Optional[bool] = None
 
     @model_validator(mode="before")

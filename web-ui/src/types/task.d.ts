@@ -22,6 +22,7 @@ export interface Task {
   region?: string | null;
   decision_mode: 'ai' | 'keyword';
   keyword_rules: string[];
+  purchase_requirements?: { must?: string[]; acceptable?: string[]; forbidden?: string[]; condition?: string; repair?: string; accessories?: string }
   is_running: boolean;
 }
 
@@ -73,4 +74,5 @@ export interface TaskGenerateRequest {
   region?: string | null;
   decision_mode?: 'ai' | 'keyword';
   keyword_rules?: string[];
+  purchase_requirements?: { must?: string[]; acceptable?: string[]; forbidden?: string[]; condition?: string; repair?: string; accessories?: string }
 }
