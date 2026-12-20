@@ -3,6 +3,7 @@
 统一管理所有通知渠道
 """
 import asyncio
+import time
 from typing import Dict, List
 
 from src.infrastructure.external.notification_clients.base import NotificationClient
@@ -12,10 +13,12 @@ from src.infrastructure.config.settings import NotificationSettings
 
 
 class NotificationService:
+    _recent: dict[str, float] = {}
     """通知服务"""
 
     def __init__(self, clients: List[NotificationClient]):
         self.clients = [client for client in clients if client.is_enabled()]
+        self.cooldown_seconds = 0
 
     async def send_notification(
         self,
@@ -30,6 +33,13 @@ class NotificationService:
         """
         if not self.clients:
             return {}
+        item = product_data or {}
+        key = str(item.get("商品ID") or item.get("商品链接") or item.get("商品标题") or "") + "|" + str(reason or "")
+        now = time.time()
+        previous = self._recent.get(key)
+        if self.cooldown_seconds and previous and now - previous < self.cooldown_seconds:
+            return {"_deduplicated": {"success": True, "message": "冷却期内已跳过重复通知"}}
+        if self.cooldown_seconds: self._recent[key] = now
 
         tasks = [
             self._send_with_result(client, product_data, reason)
