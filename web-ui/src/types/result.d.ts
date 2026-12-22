@@ -41,7 +41,7 @@ export type HardConditionStatus = 'met' | 'unmet' | 'unknown'
 export interface HardConditionCheck {
   condition: string
   status: HardConditionStatus
-  source: 'title' | 'description' | 'price' | 'image' | 'none'
+  source: 'title' | 'description' | 'price' | 'seller_credit' | 'image' | 'none'
   evidence?: string
   note?: string
   image_index?: number
@@ -113,6 +113,7 @@ export type ResultStatusFilter = 'all' | ResultStatus
 
 export interface ResultItem {
   _result_status?: ResultStatus;
+  _candidate_status?: 'buyable' | 'needs_review';
   _favorited?: boolean;
   _favorite_source?: string;
   _favorited_at?: string;

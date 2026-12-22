@@ -25,3 +25,17 @@ def test_hard_conditions_downgrade_conflicts_and_ignore_malformed_optional_paylo
     ], record, image_count=0)
     assert [x["status"] for x in result] == ["unknown", "unknown"]
     assert normalize_hard_checks(None, record, image_count=0) == []
+
+
+def test_seller_credit_requires_full_platform_label_and_known_credit():
+    record = {"卖家信息": {"卖家信用等级": "卖家信用极好"}, "商品信息": {"商品描述": "卖家信用优秀"}}
+    checks = [
+        {"condition": "信用极好", "status": "met", "source": "seller_credit", "evidence": "卖家信用极好"},
+        {"condition": "伪造信用", "status": "met", "source": "seller_credit", "evidence": "卖家信用优秀"},
+        {"condition": "不完整信用", "status": "met", "source": "seller_credit", "evidence": "好"},
+    ]
+    assert [c["status"] for c in normalize_hard_checks(checks, record, image_count=0)] == ["met", "unknown", "unknown"]
+    record["卖家信息"]["卖家信用等级"] = "暂无"
+    assert normalize_hard_checks([{**checks[0], "evidence": "暂无"}], record, image_count=0)[0]["status"] == "unknown"
+    record["卖家信息"]["卖家信用等级"] = "卖家信用较差"
+    assert normalize_hard_checks([{**checks[0], "status": "unmet", "evidence": "卖家信用较差"}], record, image_count=0)[0]["status"] == "unmet"

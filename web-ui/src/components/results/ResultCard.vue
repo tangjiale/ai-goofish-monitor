@@ -38,7 +38,7 @@ const analysisFailed = computed(() => resultStatus.value === 'failed')
 const hasPurchaseVerdict = computed(() => ['recommended', 'not_recommended'].includes(resultStatus.value))
 const hasAiVerdict = computed(() => hasPurchaseVerdict.value && ai.value?.analysis_source !== 'keyword')
 const hasHardBlocker = computed(() => ai.value?.hard_checks?.some((check) => check.status === 'unmet') === true)
-const hasPendingChecks = computed(() => ai.value?.hard_checks?.some((check) => check.status === 'unknown') === true)
+const hasPendingChecks = computed(() => props.item._candidate_status === 'needs_review' || ai.value?.hard_checks?.some((check) => check.status === 'unknown') === true)
 const failureMessage = computed(() => {
   // Pre-upgrade rows only contain a raw technical string; keep them readable too.
   const raw = [ai.value?.error, ai.value?.reason].filter(Boolean).join(' ').toLowerCase()

@@ -17,6 +17,7 @@ from src.services.result_file_service import (
 )
 from src.services.result_storage_service import (
     ProductFilters,
+    CandidateStatus,
     ResultStatus,
     build_result_ndjson,
     delete_result_file_records,
@@ -100,9 +101,10 @@ async def get_buyable_candidates(
     q: str = Query("", max_length=120),
     page: int = Query(1, ge=1),
     limit: int = Query(24, ge=1, le=100),
+    category: CandidateStatus = Query(CandidateStatus.BUYABLE),
 ):
-    total, items = await query_buyable_candidates(page=page, limit=limit, query=q)
-    return {"total_items": total, "page": page, "limit": limit, "items": items}
+    total, items, counts = await query_buyable_candidates(page=page, limit=limit, query=q, category=category)
+    return {"total_items": total, "page": page, "limit": limit, "items": items, "counts": counts}
 
 
 @router.get("/favorites")

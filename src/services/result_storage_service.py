@@ -652,44 +652,80 @@ def query_result_favorites(
     return total, items, options
 
 
-def _is_buyable_candidate(record: dict, task_limits: dict[str, tuple[float | None, float | None]]) -> bool:
+class CandidateStatus(str, Enum):
+    ALL = "all"
+    BUYABLE = "buyable"
+    NEEDS_REVIEW = "needs_review"
+
+
+def _candidate_status(record: dict, task_limits: dict[str, tuple[float | None, float | None]]) -> CandidateStatus | None:
     if classify_result_status(record) != ResultStatus.RECOMMENDED:
-        return False
+        return None
+    analysis = record["ai_analysis"]
+    if analysis.get("analysis_source") == "keyword":
+        return None
     item = record.get("商品信息") or {}
     price = parse_price_value(item.get("当前售价"))
     task_name = str(record.get("任务名称") or "")
-    minimum, maximum = task_limits.get(task_name, (None, None))
+    if task_name not in task_limits:
+        return None
+    minimum, maximum = task_limits[task_name]
     if price is None or (minimum is not None and price < minimum) or (maximum is not None and price > maximum):
-        return False
-    checks = (record.get("ai_analysis") or {}).get("hard_checks")
+        return None
+    checks = analysis.get("hard_checks")
     if not isinstance(checks, list) or not checks:
-        return False
-    return bool(all(isinstance(c, dict) and str(c.get("status") or "").lower() == "met" for c in checks))
+        return CandidateStatus.NEEDS_REVIEW
+    statuses = [c.get("status") if isinstance(c, dict) else None for c in checks]
+    # A known conflict must never enter either category, even if AI recommended it.
+    if "unmet" in statuses:
+        return None
+    if all(status == "met" for status in statuses):
+        return CandidateStatus.BUYABLE
+    return CandidateStatus.NEEDS_REVIEW
 
 
-def _query_buyable_candidates_sync(page: int, limit: int, query: str = "") -> tuple[int, list[dict]]:
+def _is_buyable_candidate(record: dict, task_limits: dict[str, tuple[float | None, float | None]]) -> bool:
+    return _candidate_status(record, task_limits) == CandidateStatus.BUYABLE
+
+
+def _query_buyable_candidates_sync(
+    page: int, limit: int, query: str = "", category: CandidateStatus = CandidateStatus.BUYABLE,
+) -> tuple[int, list[dict], dict[str, int]]:
     bootstrap_sqlite_storage()
     with sqlite_connection() as conn:
         tasks = {str(r["task_name"]): (parse_price_value(r["min_price"]), parse_price_value(r["max_price"])) for r in conn.execute("SELECT task_name,min_price,max_price FROM tasks").fetchall()}
-        rows = conn.execute("SELECT raw_json,status,result_filename FROM result_items ORDER BY crawl_time DESC,id DESC").fetchall()
+        rows = conn.execute("SELECT raw_json,status,result_filename,analysis_source FROM result_items WHERE is_recommended = 1 AND status = 'active' ORDER BY crawl_time DESC,id DESC").fetchall()
         blacklist_map = {str(r["result_filename"]): _load_blacklist_keywords_from_conn(conn, str(r["result_filename"])) for r in conn.execute("SELECT DISTINCT result_filename FROM result_items").fetchall()}
     terms = str(query or "").casefold().split()
-    items = []
+    grouped: dict[str, list[dict]] = {"buyable": [], "needs_review": []}
     for row in rows:
+        if row["analysis_source"] == "keyword":
+            continue
         record = _parse_raw_record(str(row["raw_json"]), status=row["status"])
         decorated = _decorate_record_visibility(record, row["status"], blacklist_map.get(str(row["result_filename"]), []))
-        if decorated.get("_effective_hidden") or not _is_buyable_candidate(record, tasks):
+        if decorated.get("_effective_hidden"):
+            continue
+        candidate = _candidate_status(record, tasks)
+        if candidate is None:
             continue
         if terms:
-            item = record.get("商品信息") or {}; seller = record.get("卖家信息") or {}
-            haystack = " ".join(str(x or "") for x in (item.get("商品标题"), item.get("商品ID"), seller.get("卖家昵称"))).casefold()
-            if not all(t in haystack for t in terms): continue
+            item = record.get("商品信息") or {}
+            seller = record.get("卖家信息") or {}
+            haystack = " ".join(str(x or "") for x in (item.get("商品标题"), item.get("商品ID"), seller.get("卖家昵称"), item.get("卖家昵称"))).casefold()
+            if not all(t in haystack for t in terms):
+                continue
         record["_result_status"] = ResultStatus.RECOMMENDED.value
-        record["_candidate"] = True
-        items.append(record)
-    total = len(items); offset = max(page - 1, 0) * limit
-    return total, items[offset:offset + limit]
+        record["_candidate"] = candidate == CandidateStatus.BUYABLE
+        record["_candidate_status"] = candidate.value
+        grouped[candidate.value].append(record)
+    counts = {key: len(records) for key, records in grouped.items()}
+    items = grouped["buyable"] + grouped["needs_review"] if category == CandidateStatus.ALL else grouped[category.value]
+    total = len(items)
+    offset = max(page - 1, 0) * limit
+    return total, items[offset:offset + limit], counts
 
 
-async def query_buyable_candidates(page: int = 1, limit: int = 24, query: str = "") -> tuple[int, list[dict]]:
-    return await asyncio.to_thread(_query_buyable_candidates_sync, page, limit, query)
+async def query_buyable_candidates(
+    page: int = 1, limit: int = 24, query: str = "", category: CandidateStatus = CandidateStatus.BUYABLE,
+) -> tuple[int, list[dict], dict[str, int]]:
+    return await asyncio.to_thread(_query_buyable_candidates_sync, page, limit, query, category)

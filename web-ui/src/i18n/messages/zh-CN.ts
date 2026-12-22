@@ -105,7 +105,7 @@ const zhCN = {
     aiScore: 'AI 评分',
     noEvidence: '现有资料不足，购买前请向卖家核实。',
     disclaimer: '卖家文字是自述，商品图为 AI 识读，均不等于实物验真。',
-    source: { title: '卖家标题', description: '卖家描述', price: '刊登价格', image: '分析时第 {index} 张图（AI 识读）' },
+    source: { title: '卖家标题', description: '卖家描述', price: '刊登价格', seller_credit: '平台卖家信用等级', image: '分析时第 {index} 张图（AI 识读）' },
   },
   mobileNav: {
     label: '手机导航',

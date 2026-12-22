@@ -25,6 +25,8 @@ def normalize_hard_checks(raw: object, record: dict, *, image_count: int) -> lis
 
     product = record.get("商品信息")
     product = product if isinstance(product, dict) else {}
+    seller = record.get("卖家信息")
+    seller = seller if isinstance(seller, dict) else {}
     checks: dict[str, dict] = {}
     for entry in raw[: 3 * MAX_CHECKS]:
         if not isinstance(entry, dict):
@@ -46,6 +48,15 @@ def normalize_hard_checks(raw: object, record: dict, *, image_count: int) -> lis
             if isinstance(source, str) and source in TEXT_FIELDS:
                 observed = _text(product.get(TEXT_FIELDS[source]), 6000)
                 verified = _match_text(evidence) in _match_text(observed)
+            elif source == "seller_credit":
+                observed = _text(seller.get("卖家信用等级"))
+                # Credit labels overlap ("极好" vs "好"), so require the exact
+                # full platform label; missing/unknown credit is not evidence.
+                verified = (
+                    bool(observed)
+                    and observed not in {"暂无", "未知", "无", "-", "N/A"}
+                    and _match_text(evidence) == _match_text(observed)
+                )
             elif source == "image":
                 verified = type(image_index) is int and 1 <= image_index <= image_count
 

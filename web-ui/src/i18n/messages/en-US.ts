@@ -105,7 +105,7 @@ const enUS = {
     aiScore: 'AI score',
     noEvidence: 'Not enough evidence. Ask the seller before buying.',
     disclaimer: 'Seller claims and AI-read images are not physical verification.',
-    source: { title: 'Seller title', description: 'Seller description', price: 'Listing price', image: 'Analyzed image {index} (AI reading)' },
+    source: { title: 'Seller title', description: 'Seller description', price: 'Listing price', seller_credit: 'Platform seller credit rating', image: 'Analyzed image {index} (AI reading)' },
   },
   mobileNav: {
     label: 'Mobile navigation',

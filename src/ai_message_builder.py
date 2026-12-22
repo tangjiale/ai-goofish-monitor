@@ -40,7 +40,8 @@ HARD_CHECK_NOTE = """
 每条格式：
 {"condition":"须为128GB","status":"met","source":"title","evidence":"128GB"}
 status 只能是 met（资料支持符合）、unmet（资料明确冲突）或 unknown（缺失、矛盾、无法判定）。
-source 只能是 title（商品标题）、description（商品描述）、price（当前售价）、image（本次附图）或 none。
+source 只能是 title（商品标题）、description（商品描述）、price（当前售价）、seller_credit（卖家信息中的卖家信用等级）、image（本次附图）或 none。
+判断卖家信用等级时，source 用 seller_credit，evidence 必须引用该字段完整原文（例如「卖家信用极好」），「暂无」或未提供一律 unknown。
 文字和价格 evidence 必须逐字引用对应字段中连续的短原文；图片必须给出从1开始的 image_index，
 evidence 只写清晰可读的内容；没提供、不清晰、无法对应到这件商品的图片不能当证据。
 不知道是否拆修、换屏、功能正常，一律标 unknown；不能用「外观看不到」证明没修过。
